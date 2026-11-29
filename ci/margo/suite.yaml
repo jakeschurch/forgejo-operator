@@ -1,6 +1,9 @@
 # Path selection uses OR; every filtered check includes its own CI definitions.
-# # go:test stays unconditional as the repository regression backstop: Go discovers
-# packages across the repository. Unknown paths must not produce an empty green plan.
+# Build and test checks (go:test, nix:build) are queueOnly: the merge queue runs every
+# check on the exact candidate, so PR runs keep only the fast checks, selected by
+# paths. A PR whose paths select none posts green with no check run. A path under
+# no tracked top-level name makes an unknown-path fact true, which selects every
+# PR check (fail-safe).
 # Native checks qualified before queue activation; every selected check blocks landing.
 #
 # Homelab renders this file (vmetal/ci/margo-checks/sourced/forgejo-operator).
@@ -21,16 +24,320 @@ spec:
   checkout:
     url: ssh://git@forgejo-ssh.forgejo.svc.cluster.local:22/jake/forgejo-operator.git
     deployKeySecret: forgejo-operator-margo-readonly
+  # unknown-path-*: the complement of the top-level names tracked when this was
+  # written (complement() of foundrybox test/generate-foundry-selection.py).
+  # A path under no tracked name selects every PR check.
+  facts:
+    - name: unknown-path-0
+      paths:
+        - '[^.ACDLMRacdfgi]*/**'
+        - ./**
+        - .[^bcgr]*/**
+        - .b/**
+        - .b[^e]*/**
+        - .be/**
+        - .be[^a]*/**
+        - .bea/**
+        - .bea[^d]*/**
+        - .bead/**
+        - .bead[^s]*/**
+        - .beads?*/**
+        - .c/**
+        - .c[^l]*/**
+        - .cl/**
+        - .cl[^a]*/**
+        - .cla/**
+        - .cla[^u]*/**
+        - .clau/**
+        - .clau[^d]*/**
+        - .claud/**
+        - .claud[^e]*/**
+        - .claude?*/**
+        - .g/**
+        - .g[^i]*/**
+        - .gi/**
+        - .gi[^t]*/**
+        - .git/**
+        - .git[^i]*/**
+        - .giti/**
+        - .giti[^g]*/**
+        - .gitig/**
+        - .gitig[^n]*/**
+        - .gitign/**
+        - .gitign[^o]*/**
+        - .gitigno/**
+        - .gitigno[^r]*/**
+        - .gitignor/**
+        - .gitignor[^e]*/**
+        - .gitignore/*/**
+        - .gitignore?*/**
+        - .r/**
+        - .r[^e]*/**
+        - .re/**
+        - .re[^n]*/**
+        - .ren/**
+        - .ren[^o]*/**
+        - .reno/**
+        - .reno[^v]*/**
+        - .renov/**
+        - .renov[^a]*/**
+        - .renova/**
+        - .renova[^t]*/**
+        - .renovat/**
+        - .renovat[^e]*/**
+        - .renovate/**
+        - .renovate[^.]*/**
+        - .renovate./**
+        - .renovate.[^j]*/**
+        - .renovate.j/**
+        - .renovate.j[^s]*/**
+        - .renovate.js/**
+        - .renovate.js[^o]*/**
+        - .renovate.jso/**
+        - .renovate.jso[^n]*/**
+        - .renovate.json/*/**
+        - .renovate.json?*/**
+        - A/**
+        - A[^G]*/**
+        - AG/**
+        - AG[^E]*/**
+        - AGE/**
+        - AGE[^N]*/**
+        - AGEN/**
+        - AGEN[^T]*/**
+        - AGENT/**
+        - AGENT[^S]*/**
+        - AGENTS/**
+        - AGENTS[^.]*/**
+        - AGENTS./**
+        - AGENTS.[^m]*/**
+        - AGENTS.m/**
+        - AGENTS.m[^d]*/**
+        - AGENTS.md/*/**
+        - AGENTS.md?*/**
+        - C/**
+        - C[^LO]*/**
+        - CL/**
+        - CL[^A]*/**
+        - CLA/**
+        - CLA[^U]*/**
+        - CLAU/**
+        - CLAU[^D]*/**
+        - CLAUD/**
+        - CLAUD[^E]*/**
+        - CLAUDE/**
+        - CLAUDE[^.]*/**
+        - CLAUDE./**
+        - CLAUDE.[^m]*/**
+        - CLAUDE.m/**
+        - CLAUDE.m[^d]*/**
+        - CLAUDE.md/*/**
+        - CLAUDE.md?*/**
+        - CO/**
+        - CO[^N]*/**
+        - CON/**
+        - CON[^T]*/**
+        - CONT/**
+        - CONT[^R]*/**
+        - CONTR/**
+        - CONTR[^I]*/**
+        - CONTRI/**
+        - CONTRI[^B]*/**
+        - CONTRIB/**
+        - CONTRIB[^U]*/**
+        - CONTRIBU/**
+        - CONTRIBU[^T]*/**
+        - CONTRIBUT/**
+        - CONTRIBUT[^I]*/**
+        - CONTRIBUTI/**
+        - CONTRIBUTI[^N]*/**
+        - CONTRIBUTIN/**
+        - CONTRIBUTIN[^G]*/**
+        - CONTRIBUTING/**
+        - CONTRIBUTING[^.]*/**
+        - CONTRIBUTING./**
+        - CONTRIBUTING.[^m]*/**
+        - CONTRIBUTING.m/**
+        - CONTRIBUTING.m[^d]*/**
+        - CONTRIBUTING.md/*/**
+        - CONTRIBUTING.md?*/**
+        - D/**
+        - D[^o]*/**
+        - Do/**
+        - Do[^c]*/**
+        - Doc/**
+        - Doc[^k]*/**
+        - Dock/**
+        - Dock[^e]*/**
+        - Docke/**
+        - Docke[^r]*/**
+        - Docker/**
+        - Docker[^f]*/**
+        - Dockerf/**
+        - Dockerf[^i]*/**
+        - Dockerfi/**
+        - Dockerfi[^l]*/**
+        - Dockerfil/**
+        - Dockerfil[^e]*/**
+        - Dockerfile/*/**
+        - Dockerfile?*/**
+        - L/**
+        - L[^I]*/**
+        - LI/**
+        - LI[^C]*/**
+        - LIC/**
+        - LIC[^E]*/**
+        - LICE/**
+        - LICE[^N]*/**
+        - LICEN/**
+        - LICEN[^S]*/**
+        - LICENS/**
+        - LICENS[^E]*/**
+        - LICENSE/*/**
+        - LICENSE?*/**
+        - M/**
+        - M[^a]*/**
+        - Ma/**
+        - Ma[^k]*/**
+        - Mak/**
+        - Mak[^e]*/**
+        - Make/**
+        - Make[^f]*/**
+        - Makef/**
+        - Makef[^i]*/**
+        - Makefi/**
+        - Makefi[^l]*/**
+        - Makefil/**
+        - Makefil[^e]*/**
+        - Makefile/*/**
+        - Makefile?*/**
+        - R/**
+        - R[^E]*/**
+        - RE/**
+        - RE[^A]*/**
+        - REA/**
+        - REA[^D]*/**
+        - READ/**
+        - READ[^M]*/**
+        - READM/**
+        - READM[^E]*/**
+        - README/**
+        - README[^.]*/**
+        - README./**
+        - README.[^m]*/**
+        - README.m/**
+        - README.m[^d]*/**
+        - README.md/*/**
+        - README.md?*/**
+        - a/**
+        - a[^p]*/**
+        - ap/**
+        - ap[^i]*/**
+        - api?*/**
+        - c/**
+        - c[^himo]*/**
+        - ch/**
+        - ch[^a]*/**
+        - cha/**
+        - cha[^r]*/**
+        - char/**
+        - char[^t]*/**
+        - chart/**
+        - chart[^s]*/**
+        - charts?*/**
+        - ci?*/**
+        - cm/**
+        - cm[^d]*/**
+        - cmd?*/**
+        - co/**
+        - co[^n]*/**
+        - con/**
+        - con[^f]*/**
+        - conf/**
+        - conf[^i]*/**
+        - confi/**
+        - confi[^g]*/**
+        - config?*/**
+        - d/**
+        - d[^o]*/**
+        - do/**
+        - do[^c]*/**
+        - doc/**
+        - doc[^s]*/**
+        - docs?*/**
+        - f/**
+        - f[^l]*/**
+        - fl/**
+        - fl[^a]*/**
+        - fla/**
+        - fla[^k]*/**
+        - flak/**
+        - flak[^e]*/**
+        - flake/**
+        - flake[^.]*/**
+        - flake./**
+        - flake.[^ln]*/**
+        - flake.l/**
+        - flake.l[^o]*/**
+        - flake.lo/**
+        - flake.lo[^c]*/**
+        - flake.loc/**
+        - flake.loc[^k]*/**
+        - flake.lock/*/**
+        - flake.lock?*/**
+        - flake.n/**
+    - name: unknown-path-1
+      paths:
+        - flake.n[^i]*/**
+        - flake.ni/**
+        - flake.ni[^x]*/**
+        - flake.nix/*/**
+        - flake.nix?*/**
+        - g/**
+        - g[^o]*/**
+        - go/**
+        - go[^.]*/**
+        - go./**
+        - go.[^ms]*/**
+        - go.m/**
+        - go.m[^o]*/**
+        - go.mo/**
+        - go.mo[^d]*/**
+        - go.mod/*/**
+        - go.mod?*/**
+        - go.s/**
+        - go.s[^u]*/**
+        - go.su/**
+        - go.su[^m]*/**
+        - go.sum/*/**
+        - go.sum?*/**
+        - i/**
+        - i[^n]*/**
+        - in/**
+        - in[^t]*/**
+        - int/**
+        - int[^e]*/**
+        - inte/**
+        - inte[^r]*/**
+        - inter/**
+        - inter[^n]*/**
+        - intern/**
+        - intern[^a]*/**
+        - interna/**
+        - interna[^l]*/**
+        - internal?*/**
   checks:
     # go vet and go test run inside packages.testReport on the farm; the check
     # ingests its go.json and fails on its exit-code, so vet needs no separate
     # check and an unchanged Go source tree is a cache hit.
     - name: go:test
+      queueOnly: true
       template: nix-go-test
       kind: test
       params:
         attr: .#testReport
     - name: generate:drift
+      whenFacts: ["unknown-path-0", "unknown-path-1"]
       paths:
         - "**/.gitignore"
         - api/**
@@ -58,6 +365,7 @@ spec:
           CGO_ENABLED=0 go install sigs.k8s.io/controller-tools/cmd/controller-gen@v0.16.5 &&
           make generate
     - name: helm:chart
+      whenFacts: ["unknown-path-0", "unknown-path-1"]
       paths:
         - charts/forgejo-operator/**
         - Makefile
@@ -79,6 +387,7 @@ spec:
       params:
         chart: charts/forgejo-operator
     - name: nix:build
+      queueOnly: true
       paths:
         - "**/*.go"
         - Makefile

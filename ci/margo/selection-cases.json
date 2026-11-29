@@ -28,9 +28,7 @@
       "changed": [
         "docs/new.md"
       ],
-      "selected": [
-        "go:test"
-      ]
+      "selected": []
     },
     {
       "name": "app",
@@ -38,7 +36,6 @@
         "charts/forgejo-operator/templates/deployment.yaml"
       ],
       "selected": [
-        "go:test",
         "helm:chart"
       ]
     },
@@ -48,7 +45,6 @@
         "charts/forgejo-operator/crds/forgejo.jakeschurch.com_forgejorepositories.yaml"
       ],
       "selected": [
-        "go:test",
         "helm:chart",
         "generate:drift"
       ]
@@ -59,7 +55,6 @@
         "config/crd/bases/forgejo.jakeschurch.com_forgejorepositories.yaml"
       ],
       "selected": [
-        "go:test",
         "generate:drift"
       ]
     },
@@ -69,9 +64,7 @@
         "api/v1alpha1/zz_generated.deepcopy.go"
       ],
       "selected": [
-        "go:test",
-        "generate:drift",
-        "nix:build"
+        "generate:drift"
       ]
     },
     {
@@ -80,7 +73,6 @@
         "charts/forgejo-operator/Chart.lock"
       ],
       "selected": [
-        "go:test",
         "helm:chart"
       ]
     },
@@ -90,7 +82,6 @@
         "charts/forgejo-operator/values.yaml"
       ],
       "selected": [
-        "go:test",
         "helm:chart"
       ]
     },
@@ -100,7 +91,6 @@
         ".gitignore"
       ],
       "selected": [
-        "go:test",
         "generate:drift"
       ]
     },
@@ -110,7 +100,6 @@
         "config/.gitignore"
       ],
       "selected": [
-        "go:test",
         "generate:drift"
       ]
     },
@@ -120,8 +109,8 @@
         "vendor/modules.txt"
       ],
       "selected": [
-        "go:test",
-        "generate:drift"
+        "generate:drift",
+        "helm:chart"
       ]
     },
     {
@@ -129,10 +118,7 @@
       "changed": [
         "internal/controller/controller.go"
       ],
-      "selected": [
-        "go:test",
-        "nix:build"
-      ]
+      "selected": []
     },
     {
       "name": "unknown",
@@ -140,7 +126,8 @@
         "future/data.bin"
       ],
       "selected": [
-        "go:test"
+        "generate:drift",
+        "helm:chart"
       ]
     },
     {
@@ -149,10 +136,8 @@
         "ci/margo/rendered/checks.json"
       ],
       "selected": [
-        "go:test",
         "generate:drift",
-        "helm:chart",
-        "nix:build"
+        "helm:chart"
       ]
     },
     {
@@ -161,10 +146,8 @@
         "flake.lock"
       ],
       "selected": [
-        "go:test",
         "generate:drift",
-        "helm:chart",
-        "nix:build"
+        "helm:chart"
       ]
     },
     {
@@ -173,11 +156,23 @@
         "ci/margo/check.sh"
       ],
       "selected": [
-        "go:test",
         "generate:drift",
-        "helm:chart",
-        "nix:build"
+        "helm:chart"
+      ]
+    },
+    {
+      "name": "unknown-root-file",
+      "changed": [
+        "NOTES.txt"
+      ],
+      "selected": [
+        "generate:drift",
+        "helm:chart"
       ]
     }
+  ],
+  "queueOnly": [
+    "go:test",
+    "nix:build"
   ]
 }

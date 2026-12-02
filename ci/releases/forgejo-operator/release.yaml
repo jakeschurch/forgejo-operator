@@ -13,3 +13,9 @@ spec:
   beforeDeploy:
     steps:
     - template: sbom
+  afterDeploy:
+    steps:
+    - template: fleet-pin
+      params:
+        images: forgejo-operator
+        mode: observe

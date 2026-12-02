@@ -16,6 +16,7 @@ spec:
   afterDeploy:
     steps:
     - template: fleet-pin
+      required: true
       params:
         images: forgejo-operator
-        mode: observe
+        mode: write

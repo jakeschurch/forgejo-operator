@@ -8,6 +8,7 @@ metadata:
     ci.foundrybox.dev/cutover-revision: e2cc6086a099dddbeb0cb34629d02fbf639c9537
 spec:
   queue: forgejo-operator
+  publicationMode: DigestOnly
   images:
   - forgejo-operator
   beforeDeploy:

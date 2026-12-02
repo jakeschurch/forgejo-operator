@@ -2,6 +2,7 @@ replicaCount: 1
 image:
   repository: harbor.oci-registry.svc.cluster.local/foundry/forgejo-operator
   tag: latest
+  digest: ""
   pullPolicy: IfNotPresent
 imagePullSecrets: []
 resources:

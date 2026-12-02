@@ -2,6 +2,7 @@ replicaCount: 1
 image:
   repository: harbor.oci-registry.svc.cluster.local/foundry/forgejo-operator
   tag: latest
+  # An immutable Fleet digest takes precedence over the tag.
   digest: ""
   pullPolicy: IfNotPresent
 imagePullSecrets: []

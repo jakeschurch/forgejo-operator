@@ -67,6 +67,7 @@
             config = {
               Entrypoint = [ "${unchecked}/bin/forgejo-operator" ];
               User = "65532:65532";
+              Labels."org.opencontainers.image.source" = "https://git.jakeschurch.com/jake/forgejo-operator";
             };
           };
         });

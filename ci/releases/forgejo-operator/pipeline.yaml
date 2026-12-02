@@ -1,0 +1,171 @@
+apiVersion: ci.foundrybox.dev/v1alpha1
+kind: Pipeline
+metadata:
+  name: forgejo-operator
+  namespace: argo
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+    ci.foundrybox.dev/cutover-revision: 382c5663ad77b69252a4980dca0bdf4932145889
+spec:
+  repositoryRef:
+    name: forgejo-operator
+    namespace: forgejo
+  context: margo/forgejo-operator-checks
+  suite:
+    checkout:
+      url: ssh://git@forgejo-ssh.forgejo.svc.cluster.local:22/jake/forgejo-operator.git
+      deployKeySecret: forgejo-operator-margo-readonly
+      depth: 1
+    comment: post
+    parallelism: 3
+    queue:
+      reusePassed: true
+      supersedeOlder: true
+  checks:
+  - name: inputs:go-report
+    template: forgejo-operator-go-report-input
+    kind: static
+    required: true
+  - name: select-go
+    template: forgejo-operator-go-select
+    kind: static
+    required: false
+    dependsOn:
+    - check: inputs:go-report
+      artifacts:
+      - harbor-go-input
+  - name: go:test
+    template: forgejo-operator-nix-go-test
+    kind: test
+    required: true
+    params:
+      attr: .#testReport
+    dependsOn:
+    - check: inputs:go-report
+      artifacts:
+      - harbor-go-input
+    - check: select-go
+      artifacts:
+      - selection
+    selection:
+      from: select-go
+      shadowRunner: gotest
+      modes:
+      - queue
+      failWide:
+      - go.mod
+      - go.sum
+      - vendor/**
+      - flake.nix
+      - flake.lock
+      - '**/*.nix'
+      - ci/**
+    inputs:
+      paths:
+      - '**'
+  - name: generate:drift
+    kind: static
+    required: true
+    template: generate-drift
+    params:
+      command: CGO_ENABLED=0 go install sigs.k8s.io/controller-tools/cmd/controller-gen@v0.16.5
+        && make generate
+    inputs:
+      paths:
+      - '**/.gitignore'
+      - api/**
+      - config/crd/**
+      - charts/forgejo-operator/crds/**
+      - vendor/**
+      - Makefile
+      - GNUmakefile
+      - makefile
+      - go.mod
+      - go.sum
+      - flake.nix
+      - flake.lock
+      - '**/*.nix'
+      - ci/margo/**
+      - '**/.gitattributes'
+      - .tool-versions
+      - .mise.toml
+      - mise.toml
+      - go.work
+      - go.work.sum
+  - name: helm:chart
+    kind: static
+    required: true
+    template: helm-lint
+    params:
+      chart: charts/forgejo-operator
+    inputs:
+      paths:
+      - charts/forgejo-operator/**
+      - Makefile
+      - GNUmakefile
+      - makefile
+      - flake.nix
+      - flake.lock
+      - '**/*.nix'
+      - ci/margo/**
+      - '**/.gitattributes'
+      - .tool-versions
+      - .mise.toml
+      - mise.toml
+      - go.mod
+      - go.sum
+      - go.work
+      - go.work.sum
+  - name: nix:build
+    template: forgejo-operator-nix-build
+    kind: static
+    required: true
+    params:
+      attr: .#image
+    dependsOn:
+    - check: inputs:go-report
+      artifacts:
+      - harbor-go-build-input
+    inputs:
+      paths:
+      - '**/*.go'
+      - Makefile
+      - GNUmakefile
+      - makefile
+      - go.mod
+      - go.sum
+      - flake.nix
+      - flake.lock
+      - '**/*.nix'
+      - ci/margo/**
+      - '**/.gitattributes'
+      - .tool-versions
+      - .mise.toml
+      - mise.toml
+      - go.work
+      - go.work.sum
+  stages:
+    onPullRequest:
+    - generate:drift
+    - helm:chart
+    beforeMerge:
+    - inputs:go-report
+    - select-go
+    - go:test
+    - generate:drift
+    - helm:chart
+    - nix:build
+    beforeDeploy:
+      steps:
+      - template: sbom
+    afterDeploy:
+      steps:
+      - params:
+          images: forgejo-operator
+          mode: write
+        required: true
+        template: fleet-pin
+  release:
+    images:
+    - forgejo-operator
+    publicationMode: DigestOnly

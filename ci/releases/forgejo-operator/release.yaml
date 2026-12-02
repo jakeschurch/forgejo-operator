@@ -10,15 +10,13 @@ spec:
   queue: forgejo-operator
   images:
   - forgejo-operator
-  chartTags:
-    forgejo-operator:
-    - charts/forgejo-operator/
   beforeDeploy:
     steps:
     - template: sbom
   afterDeploy:
     steps:
     - template: fleet-pin
+      required: true
       params:
         images: forgejo-operator
         mode: write

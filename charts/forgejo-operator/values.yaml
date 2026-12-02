@@ -2,7 +2,7 @@ replicaCount: 1
 image:
   repository: harbor.oci-registry.svc.cluster.local/foundry/forgejo-operator
   tag: latest
-  # An immutable Fleet digest takes precedence over the tag.
+  # Fleet pairs image.digest with image.revision, the full chart source SHA.
   digest: ""
   pullPolicy: IfNotPresent
 imagePullSecrets: []

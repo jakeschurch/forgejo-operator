@@ -5,7 +5,6 @@ metadata:
   namespace: argo
   annotations:
     argocd.argoproj.io/sync-options: Prune=false,Delete=false
-    ci.foundrybox.dev/cutover-revision: 382c5663ad77b69252a4980dca0bdf4932145889
 spec:
   repositoryRef:
     name: forgejo-operator

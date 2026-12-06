@@ -367,3 +367,92 @@ func TestCRDDeployKeySourceImmutableEnvtest_K25(t *testing.T) {
 		s["publicKeySecretRef"] = map[string]any{"name": "s", "key": "other"}
 	}))
 }
+
+func TestCRDAccessTokenScopesSecretNameImmutableEnvtest_K27(t *testing.T) {
+	kube := startSchemaEnv(t)
+	base := mergeSpec(
+		commonKinds()["ForgejoAccessToken"],
+		map[string]any{"providerRef": "p"},
+	)
+	withBoth := schemaObject(
+		"ForgejoAccessToken",
+		"both",
+		mergeSpec(
+			base,
+			map[string]any{
+				"scopes":     []any{"read:repository"},
+				"secretName": "tok",
+			},
+		),
+	)
+	bare := schemaObject("ForgejoAccessToken", "bare", base)
+
+	for _, u := range []*unstructured.Unstructured{withBoth, bare} {
+		if err := kube.Create(context.Background(), u); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := updateSpec(
+			kube,
+			u,
+			func(s map[string]any) { s["rotationNonce"] = "n1" },
+		); err != nil {
+			t.Errorf("%s: rotationNonce edit rejected: %v", u.GetName(), err)
+		}
+	}
+
+	wantInvalid(
+		t,
+		"scopes change",
+		updateSpec(
+			kube,
+			withBoth,
+			func(s map[string]any) { s["scopes"] = []any{"write:repository"} },
+		),
+	)
+	wantInvalid(
+		t,
+		"scopes remove",
+		updateSpec(
+			kube,
+			withBoth,
+			func(s map[string]any) { delete(s, "scopes") },
+		),
+	)
+	wantInvalid(
+		t,
+		"secretName change",
+		updateSpec(
+			kube,
+			withBoth,
+			func(s map[string]any) { s["secretName"] = "other" },
+		),
+	)
+	wantInvalid(
+		t,
+		"secretName remove",
+		updateSpec(
+			kube,
+			withBoth,
+			func(s map[string]any) { delete(s, "secretName") },
+		),
+	)
+	wantInvalid(
+		t,
+		"scopes add",
+		updateSpec(
+			kube,
+			bare,
+			func(s map[string]any) { s["scopes"] = []any{"read:repository"} },
+		),
+	)
+	wantInvalid(
+		t,
+		"secretName add",
+		updateSpec(
+			kube,
+			bare,
+			func(s map[string]any) { s["secretName"] = "tok" },
+		),
+	)
+}

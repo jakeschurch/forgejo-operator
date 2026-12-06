@@ -408,6 +408,14 @@ created (`status.createdUser`) is deleted under `deletionPolicy: Delete`. Deleti
 the CR of an adopted user, or of a robot created before provenance was recorded,
 releases the finalizer and orphans the user.
 
+For both account types, `scopes` and `secretName` are immutable: the token is
+minted once with them and never re-converged, so an edit would report Ready while
+the live token kept the old scopes. To change either, create a new
+`ForgejoAccessToken` (and delete the old one). A rotation (`rotationNonce` change)
+revokes the current token before minting its replacement, because Forgejo rejects a
+second token with the same name. If the mint then fails, consumers hold a revoked
+token until a later reconcile succeeds; that outage window remains.
+
 ## Access tokens for robots
 
 The same endpoints authenticate as the robot, with the password Secret of the

@@ -187,6 +187,8 @@ const (
 // +kubebuilder:validation:XValidation:rule="self.providerRef == oldSelf.providerRef && self.username == oldSelf.username && self.name == oldSelf.name",message="providerRef, username, and name are immutable"
 // +kubebuilder:validation:XValidation:rule="(has(self.accountType) ? self.accountType : 'Robot') == (has(oldSelf.accountType) ? oldSelf.accountType : 'Robot')",message="accountType is immutable"
 // +kubebuilder:validation:XValidation:rule="has(self.providerNamespace) == has(oldSelf.providerNamespace) && (!has(self.providerNamespace) || self.providerNamespace == oldSelf.providerNamespace)",message="providerNamespace is immutable"
+// +kubebuilder:validation:XValidation:rule="has(self.scopes) == has(oldSelf.scopes) && (!has(self.scopes) || self.scopes == oldSelf.scopes)",message="scopes are immutable; create a new resource to change them"
+// +kubebuilder:validation:XValidation:rule="has(self.secretName) == has(oldSelf.secretName) && (!has(self.secretName) || self.secretName == oldSelf.secretName)",message="secretName is immutable; create a new resource to change it"
 type AccessTokenSpec struct {
 	CommonSpec `json:",inline"`
 	// AccountType Robot mints with the password of a ForgejoRobotAccount in this

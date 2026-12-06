@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -28,9 +29,10 @@ type Reconciler struct {
 	Transport http.RoundTripper
 }
 
-// ensureUniqueOwner fences the remote object to one CR. The oldest live
-// claim (creationTimestamp, then name) wins; newer claims wait. Only the
-// winner reconciles, so only it ever records a remote ID.
+// ensureUniqueOwner fences the remote object to one CR cluster-wide. The
+// oldest live claim (creationTimestamp, then namespace and name) wins; newer
+// claims wait. Only the winner reconciles, so only it records a remote ID.
+// A peer whose provider cannot be resolved cannot act, so it never wins.
 func (r *Reconciler) ensureUniqueOwner(
 	ctx context.Context,
 	object client.Object,
@@ -41,10 +43,10 @@ func (r *Reconciler) ensureUniqueOwner(
 	}
 
 	for _, peer := range peers {
-		if outranks(peer, object) {
+		if peer.isResolved && outranks(peer, object) {
 			return fmt.Errorf(
-				"remote natural key %q is already claimed by %s",
-				naturalKey(object), peer.GetName(),
+				"remote natural key %q is already claimed by %s/%s",
+				naturalKey(object), peer.GetNamespace(), peer.GetName(),
 			)
 		}
 	}
@@ -52,19 +54,27 @@ func (r *Reconciler) ensureUniqueOwner(
 	return nil
 }
 
+// claimPeer is another CR declaring the same remote object. isResolved is
+// false when either provider URL is unknown and only the remote identity
+// matched: the delete path still counts it, to fail safe.
+type claimPeer struct {
+	client.Object
+	isResolved bool
+}
+
 // claimPeers returns the other live (not terminating) objects of object's
-// kind that declare the same remote object.
+// kind, in any namespace, that declare the same remote object: the same
+// natural key on a provider with the same URL.
 func (r *Reconciler) claimPeers(
 	ctx context.Context,
 	object client.Object,
-) ([]client.Object, error) {
+) ([]claimPeer, error) {
 	list := listFor(object)
 	if list == nil {
 		return nil, nil
 	}
 
-	namespace := client.InNamespace(object.GetNamespace())
-	if err := r.List(ctx, list, namespace); err != nil {
+	if err := r.List(ctx, list); err != nil {
 		return nil, fmt.Errorf("list duplicate owners: %w", err)
 	}
 
@@ -73,23 +83,100 @@ func (r *Reconciler) claimPeers(
 		return nil, fmt.Errorf("inspect duplicate owners: %w", err)
 	}
 
-	key := naturalKey(object)
+	urls := map[types.NamespacedName]string{}
+	key, ownURL := naturalKey(object), r.providerURL(ctx, urls, object)
 
-	var peers []client.Object
+	var peers []claimPeer
 
 	for _, item := range items {
 		other, ok := item.(client.Object)
-		if !ok || other.GetName() == object.GetName() {
+
+		isSelf := ok && other.GetNamespace() == object.GetNamespace() &&
+			other.GetName() == object.GetName()
+		if !ok || isSelf {
 			continue
 		}
 
 		isLive := other.GetDeletionTimestamp().IsZero()
-		if isLive && naturalKey(other) == key {
-			peers = append(peers, other)
+		if !isLive || naturalKey(other) != key {
+			continue
+		}
+
+		otherURL := r.providerURL(ctx, urls, other)
+		isResolved := ownURL != "" && otherURL != ""
+
+		if !isResolved || otherURL == ownURL {
+			peers = append(peers, claimPeer{other, isResolved})
 		}
 	}
 
 	return peers, nil
+}
+
+// providerURL returns the normalized URL of object's provider, or "" when it
+// cannot be read. Results are cached per call in urls.
+func (r *Reconciler) providerURL(
+	ctx context.Context,
+	urls map[types.NamespacedName]string,
+	object client.Object,
+) string {
+	ref := providerRefOf(object)
+	if cached, ok := urls[ref]; ok {
+		return cached
+	}
+
+	var provider forgev1.ForgejoProvider
+
+	if err := r.Get(ctx, ref, &provider); err == nil {
+		urls[ref] = normalizeURL(provider.Spec.URL)
+	} else {
+		urls[ref] = ""
+	}
+
+	return urls[ref]
+}
+
+// normalizeURL lowercases scheme and host and drops trailing slashes, so two
+// spellings of one Forgejo instance compare equal.
+func normalizeURL(raw string) string {
+	parsed, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return strings.ToLower(strings.TrimRight(raw, "/"))
+	}
+
+	parsed.Scheme = strings.ToLower(parsed.Scheme)
+	parsed.Host = strings.ToLower(parsed.Host)
+	parsed.Path = strings.TrimRight(parsed.Path, "/")
+
+	return parsed.String()
+}
+
+// providerRefOf returns the ForgejoProvider object refers to.
+func providerRefOf(object client.Object) types.NamespacedName {
+	if key, ok := object.(*forgev1.ForgejoSSHKey); ok {
+		return types.NamespacedName{
+			Namespace: sshProviderNS(key), Name: key.Spec.ProviderRef,
+		}
+	}
+
+	spec, _ := managedFields(object)
+
+	switch v := object.(type) {
+	case *forgev1.ForgejoOrganization:
+		spec = &v.Spec.CommonSpec
+
+	case *forgev1.ForgejoRepository:
+		spec = &v.Spec.CommonSpec
+	}
+
+	if spec == nil {
+		return types.NamespacedName{}
+	}
+
+	return types.NamespacedName{
+		Namespace: providerNS(object.GetNamespace(), *spec),
+		Name:      spec.ProviderRef,
+	}
 }
 
 // outranks reports whether a's claim precedes b's: deterministic, so exactly
@@ -98,6 +185,10 @@ func outranks(a, b client.Object) bool {
 	at, bt := a.GetCreationTimestamp(), b.GetCreationTimestamp()
 	if !at.Equal(&bt) {
 		return at.Before(&bt)
+	}
+
+	if a.GetNamespace() != b.GetNamespace() {
+		return a.GetNamespace() < b.GetNamespace()
 	}
 
 	return a.GetName() < b.GetName()
@@ -138,42 +229,62 @@ func listFor(object client.Object) client.ObjectList {
 	}
 }
 
+// naturalKey is the remote identity of object within its Forgejo instance;
+// claims compare it together with the provider URL.
 func naturalKey(object client.Object) string {
 	switch v := object.(type) {
 	case *forgev1.ForgejoOrganization:
-		return v.Spec.ProviderRef + "/" + v.Spec.Name
+		return v.Spec.Name
+
 	case *forgev1.ForgejoRepository:
-		return v.Spec.ProviderRef + "/" + v.Spec.Owner + "/" + v.Spec.Name
+		return v.Spec.Owner + "/" + v.Spec.Name
+
 	case *forgev1.ForgejoTeam:
-		return v.Spec.ProviderRef + "/" + v.Spec.Organization + "/" + v.Spec.Name
+		return v.Spec.Organization + "/" + v.Spec.Name
+
 	case *forgev1.ForgejoMembership:
-		return v.Spec.ProviderRef + "/" + v.Spec.Organization + "/" + v.Spec.Username
+		return v.Spec.Organization + "/" + v.Spec.Username
+
 	case *forgev1.ForgejoRobotAccount:
-		return v.Spec.ProviderRef + "/" + v.Spec.Username
+		return v.Spec.Username
+
 	case *forgev1.ForgejoAccessToken:
-		return v.Spec.ProviderRef + "/" + v.Spec.Username + "/" + v.Spec.Name
+		return v.Spec.Username + "/" + v.Spec.Name
+
 	case *forgev1.ForgejoCollaborator:
-		return v.Spec.ProviderRef + "/" + v.Spec.Owner + "/" + v.Spec.Repository + "/" + v.Spec.Username
+		return v.Spec.Owner + "/" + v.Spec.Repository + "/" + v.Spec.Username
+
 	case *forgev1.ForgejoDeployKey:
-		return v.Spec.ProviderRef + "/" + v.Spec.Owner + "/" + v.Spec.Repository + "/" + v.Spec.Title
+		return v.Spec.Owner + "/" + v.Spec.Repository + "/" + v.Spec.Title
+
 	case *forgev1.ForgejoSSHKey:
-		// Forgejo fingerprints are instance-unique; fall back to the raw line
-		// when it does not parse, so two identical bad lines still collide.
+		// The key row is the user's key with this fingerprint; fall back to the
+		// raw line when it does not parse, so two identical bad lines collide.
+		// Another user's CR for the same fingerprint is not a claim on this
+		// row: Forgejo refuses it (KeyInUse).
 		fingerprint, err := userKeyFingerprint(v.Spec.PublicKey)
 		if err != nil {
 			fingerprint = strings.TrimSpace(v.Spec.PublicKey)
 		}
-		return v.Spec.ProviderRef + "/" + fingerprint
+
+		return v.Spec.User + "/" + fingerprint
+
 	case *forgev1.ForgejoWebhook:
-		return v.Spec.ProviderRef + "/" + v.Spec.Owner + "/" + v.Spec.Repository + "/" + v.Spec.URL
+		return v.Spec.Owner + "/" + v.Spec.Repository + "/" + v.Spec.URL
+
 	case *forgev1.ForgejoPushMirror:
-		return v.Spec.ProviderRef + "/" + v.Spec.Owner + "/" + v.Spec.Repository + "/" + v.Spec.DestinationURL
+		return v.Spec.Owner + "/" + v.Spec.Repository + "/" +
+			v.Spec.DestinationURL
+
 	case *forgev1.ForgejoBranchProtection:
-		return v.Spec.ProviderRef + "/" + v.Spec.Owner + "/" + v.Spec.Repository + "/" + v.Spec.Branch
+		return v.Spec.Owner + "/" + v.Spec.Repository + "/" + v.Spec.Branch
+
 	case *forgev1.ForgejoTagProtection:
-		return v.Spec.ProviderRef + "/" + v.Spec.Owner + "/" + v.Spec.Repository + "/" + v.Spec.Pattern
+		return v.Spec.Owner + "/" + v.Spec.Repository + "/" + v.Spec.Pattern
+
 	case *forgev1.ForgejoLabel:
-		return v.Spec.ProviderRef + "/" + v.Spec.Owner + "/" + v.Spec.Repository + "/" + v.Spec.Name
+		return v.Spec.Owner + "/" + v.Spec.Repository + "/" + v.Spec.Name
+
 	default:
 		return ""
 	}

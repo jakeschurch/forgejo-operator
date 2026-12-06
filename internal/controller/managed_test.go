@@ -205,7 +205,12 @@ func TestDuplicateNaturalKeyRejected(t *testing.T) {
 	first := &forgev1.ForgejoRepository{ObjectMeta: metav1.ObjectMeta{Name: "first", Namespace: "forgejo"}, Spec: forgev1.RepositorySpec{CommonSpec: forgev1.CommonSpec{ProviderRef: "default"}, Owner: "jakeschurch", Name: "homelab"}}
 	second := first.DeepCopy()
 	second.Name = "second"
-	kube := fake.NewClientBuilder().WithScheme(scheme).WithObjects(first, second).Build()
+	provider := &forgev1.ForgejoProvider{
+		ObjectMeta: metav1.ObjectMeta{Name: "default", Namespace: "forgejo"},
+		Spec:       forgev1.ForgejoProviderSpec{URL: "https://forgejo.invalid"},
+	}
+	kube := fake.NewClientBuilder().WithScheme(scheme).
+		WithObjects(first, second, provider).Build()
 	reconciler := Reconciler{Client: kube}
 	// Equal creation times: the name breaks the tie, so exactly one proceeds.
 	err := reconciler.ensureUniqueOwner(context.Background(), first)

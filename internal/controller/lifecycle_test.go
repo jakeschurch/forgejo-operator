@@ -457,6 +457,7 @@ func TestDeletionWithoutProvider_K1(t *testing.T) {
 				// The documented escape hatch: flip to Orphan, no provider needed.
 				flipped := kind.object(forgev1.DeletionPolicyOrphan, "7")
 				flipped.SetResourceVersion(stored.GetResourceVersion())
+				flipped.SetDeletionTimestamp(stored.GetDeletionTimestamp())
 
 				if err := kube.Update(
 					context.Background(),
@@ -721,5 +722,91 @@ func TestDeleteWithLivePeerSkipsRemoteDelete_K3(t *testing.T) {
 				)
 			}
 		})
+	}
+}
+
+func claimRepo(
+	namespace, name, providerNamespace string,
+	created time.Time,
+) *forgev1.ForgejoRepository {
+	return &forgev1.ForgejoRepository{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:              name,
+			Namespace:         namespace,
+			CreationTimestamp: metav1.NewTime(created),
+		},
+		Spec: forgev1.RepositorySpec{
+			CommonSpec: forgev1.CommonSpec{
+				ProviderRef:       "code",
+				ProviderNamespace: providerNamespace,
+			},
+			Owner: "jake",
+			Name:  "x",
+		},
+	}
+}
+
+// reconcileReady reconciles each repository and reports which became Ready.
+func reconcileReady(
+	t *testing.T,
+	kube client.Client,
+	repos ...client.Object,
+) map[string]bool {
+	t.Helper()
+
+	transport, _ := recordingForgejo(
+		func(string, string) (int, string) { return http.StatusOK, `{"id":5}` },
+	)
+	r := &RepositoryReconciler{Reconciler{Client: kube, Transport: transport}}
+	ready := map[string]bool{}
+
+	for _, repo := range repos {
+		if _, err := r.Reconcile(
+			context.Background(),
+			requestFor(repo),
+		); err != nil {
+			t.Fatal(err)
+		}
+
+		condition := readyOf(t, kube, repo)
+		ready[repo.GetNamespace()+"/"+repo.GetName()] = condition.Status == metav1.ConditionTrue
+	}
+
+	return ready
+}
+
+// K4: argo/repo-x and forgejo/repo-x on two providers sharing one URL target
+// the same remote repository: exactly one may own it.
+func TestClaimSpansNamespacesOnProviderURL_K4(t *testing.T) {
+	now := time.Now()
+
+	objects := append(
+		lifecycleProvider("argo", "http://Forgejo-HTTP.forgejo.svc:3000/"),
+		lifecycleProvider("forgejo", "http://forgejo-http.forgejo.svc:3000")...)
+	argo := claimRepo("argo", "repo-x", "", now)
+	forgejo := claimRepo("forgejo", "repo-x", "", now.Add(-time.Hour))
+	kube := lifecycleKube(append(objects, argo, forgejo)...)
+
+	ready := reconcileReady(t, kube, argo, forgejo)
+	if !ready["forgejo/repo-x"] || ready["argo/repo-x"] {
+		t.Fatalf("ready=%v, want only the older forgejo/repo-x", ready)
+	}
+}
+
+// K4: the same remote name on two different Forgejo instances is no conflict,
+// even with the same providerRef name.
+func TestClaimDistinguishesProviderURLs_K4(t *testing.T) {
+	now := time.Now()
+
+	objects := append(
+		lifecycleProvider("argo", "http://one.invalid"),
+		lifecycleProvider("forgejo", "http://two.invalid")...)
+	local := claimRepo("argo", "repo-local", "", now)
+	shared := claimRepo("argo", "repo-shared", "forgejo", now.Add(time.Minute))
+	kube := lifecycleKube(append(objects, local, shared)...)
+
+	ready := reconcileReady(t, kube, local, shared)
+	if !ready["argo/repo-local"] || !ready["argo/repo-shared"] {
+		t.Fatalf("ready=%v, want both", ready)
 	}
 }

@@ -14,12 +14,16 @@ are found by destination URL), releases its finalizer without a provider. A
 its finalizer, reports `Ready=False, reason=ProviderUnavailable` and retries with
 backoff; set `deletionPolicy: Orphan` to release it without deleting remotely.
 
-Two CRs of one kind that declare the same remote object do not both manage it.
-The oldest live claim (`creationTimestamp`, then name) reconciles; newer claims
-report `Ready=False` ("already claimed by") until it goes. Terminating CRs never
-claim. A `Delete` CR being deleted while a live peer still declares its remote
-object releases its finalizer **without** deleting it, because the peer will
-adopt it. This makes a GitOps rename (new CR created, old one pruned) safe.
+Two CRs of one kind that declare the same remote object do not both manage it,
+in any namespace. The remote object is identified by the provider's `spec.url`
+(scheme and host lowercased, trailing slash dropped) plus the natural key, so
+two providers pointing at one instance share claims and the provider's name
+does not matter. The oldest live claim (`creationTimestamp`, then namespace and
+name) reconciles; newer claims report `Ready=False` ("already claimed by")
+until it goes. Terminating CRs, and CRs whose provider cannot be read, never
+win a claim. A `Delete` CR being deleted while a live peer still declares its remote
+object (a peer with an unreadable provider counts if the natural key matches)
+releases its finalizer **without** deleting it, because the peer will adopt it. This makes a GitOps rename (new CR created, old one pruned) safe.
 Generated values are stable and rotate only when `rotationNonce` changes.
 
 `ForgejoProvider.spec.requestTimeout` is a Go duration the apiserver validates

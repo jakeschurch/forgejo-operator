@@ -55,10 +55,12 @@ type GPGSecretKeys struct {
 type GPGKeyRotation struct {
 	// After is the age at which a new key is generated. Unset disables rotation.
 	// +optional
+	// +kubebuilder:validation:XValidation:rule="duration(self) >= duration('1h')",message="rotation.after must be a Go duration of at least 1h"
 	After *metav1.Duration `json:"after,omitempty"`
 	// GracePeriod retains the previous public key for verification. Default 24h.
 	// Rotation waits for retirement before generating another key.
 	// +optional
+	// +kubebuilder:validation:XValidation:rule="duration(self) >= duration('1m')",message="rotation.gracePeriod must be a Go duration of at least 1m"
 	GracePeriod *metav1.Duration `json:"gracePeriod,omitempty"`
 }
 

@@ -97,7 +97,13 @@ spec:
                 - allowedUsernames
                 type: object
               requestTimeout:
+                description: |-
+                  RequestTimeout bounds each Forgejo API call (Go duration, e.g. 15s). Unset
+                  or 0s uses 15s; typed Go clients always send 0s for an unset value.
                 type: string
+                x-kubernetes-validations:
+                - message: requestTimeout must be a Go duration between 0s and 5m
+                  rule: duration(self) >= duration('0s') && duration(self) <= duration('5m')
               sshKeys:
                 description: |-
                   SSHKeys explicitly authorizes ForgejoSSHKey for the listed users. A

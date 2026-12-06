@@ -43,7 +43,10 @@ type ForgejoProviderSpec struct {
 	// +kubebuilder:validation:Pattern=`^https?://`
 	ExternalURL    string                   `json:"externalURL,omitempty"`
 	TokenSecretRef corev1.SecretKeySelector `json:"tokenSecretRef"`
-	RequestTimeout metav1.Duration          `json:"requestTimeout,omitempty"`
+	// RequestTimeout bounds each Forgejo API call (Go duration, e.g. 15s). Unset
+	// or 0s uses 15s; typed Go clients always send 0s for an unset value.
+	// +kubebuilder:validation:XValidation:rule="duration(self) >= duration('0s') && duration(self) <= duration('5m')",message="requestTimeout must be a Go duration between 0s and 5m"
+	RequestTimeout metav1.Duration `json:"requestTimeout,omitempty"`
 	// HumanAccessTokens lets ForgejoAccessTokens with accountType Human, in this
 	// provider's namespace, mint tokens for the listed users. Unset refuses them.
 	// +optional

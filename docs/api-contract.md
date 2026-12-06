@@ -9,6 +9,9 @@ objects are preserved. Collections are pruned only with `prune: true`.
 remote object before generated Secrets. Orphaning retains generated Secrets.
 Generated values are stable and rotate only when `rotationNonce` changes.
 
+`ForgejoProvider.spec.requestTimeout` is a Go duration the apiserver validates
+(at most `5m`; unset or `0s` means 15s).
+
 Status exposes remote ID, observed generation, generated Secret references,
 last reconciliation time, and `Ready`, `Synced`, and `Degraded` conditions.
 Credentials are never copied to specs, status, events, or logs.
@@ -81,8 +84,9 @@ the CR with `deletionPolicy: Delete` to remove all its managed public keys. Stat
 `KeyRegistered`, `EmailVerified` and the live public key IDs for humans. It never
 authorizes registration, rotation or deletion.
 
-Omit `rotation.after` to disable automatic rotation. Both durations must be
-positive; the grace defaults to 24h. A pending private key is persisted under the
+Omit `rotation.after` to disable automatic rotation. Both are Go durations
+the apiserver validates (`after` at least `1h`, `gracePeriod` at least `1m`; `90d`
+is rejected, write `2160h`); the grace defaults to 24h. A pending private key is persisted under the
 reserved `forgejoPendingPrivateKey` data key before registration; promotion
 atomically replaces the four outputs. The protected state stores the rotation
 clock and retirement deadlines **before** promotion. The

@@ -37,8 +37,12 @@ and the public host) is two identities to this check and is not detected: point
 every provider for one instance at the same `spec.url`.
 Generated values are stable and rotate only when `rotationNonce` changes.
 Every generated Secret carries the `forgejo.jakeschurch.com/rotation-nonce`
-annotation, which marks it as the operator's: an existing Secret of the same name
-without it is never overwritten (the CR reports `SecretNotOwned`) and never deleted.
+annotation, which marks it as the operator's, and `forgejo.jakeschurch.com/owner:
+<Kind>/<name>` naming the CR (same namespace) it was generated for. An existing
+Secret of the same name without the marker, or owned by another CR, is never
+overwritten (the CR reports `SecretNotOwned`) and never deleted by this CR. A
+marked Secret without an owner predates the owner annotation; the first CR that
+reconciles it claims it and stamps the annotation.
 
 `ForgejoProvider.spec.requestTimeout` is a Go duration the apiserver validates
 (at most `5m`; unset or `0s` means 15s).

@@ -122,7 +122,7 @@ func (r *managedReconciler) deleteRemoteAndSecrets(
 	}
 
 	for _, ref := range status.GeneratedSecrets {
-		err := r.deleteOwnedSecret(ctx, object.GetNamespace(), ref.Name)
+		err := r.deleteOwnedSecret(ctx, object, ref.Name)
 		if err != nil {
 			return err
 		}
@@ -212,8 +212,8 @@ func (r *managedReconciler) generatedSecret(ctx context.Context, object client.O
 	}
 	var current *corev1.Secret
 	if err == nil {
-		if !ownsSecret(&existing) {
-			return nil, &secretNotOwnedError{name: name}
+		if err := r.claimSecret(ctx, &existing, object); err != nil {
+			return nil, err
 		}
 
 		current = &existing
@@ -229,6 +229,7 @@ func (r *managedReconciler) generatedSecret(ctx context.Context, object client.O
 	// Generated credentials outlive orphaned CRs. A finalizer explicitly deletes
 	// them only after successful remote deletion.
 	secret.OwnerReferences = nil
+	secret.Annotations[secretOwnerAnnotation] = secretOwner(object)
 	if changed {
 		if current == nil {
 			err = r.Create(ctx, secret)
@@ -320,8 +321,10 @@ func (r *managedReconciler) reconcile(ctx context.Context, api *forgeapi.Client,
 		var existing corev1.Secret
 		err := r.Get(ctx, types.NamespacedName{Namespace: v.Namespace, Name: name}, &existing)
 		exists := err == nil
-		if exists && !ownsSecret(&existing) {
-			return "", &secretNotOwnedError{name: name}
+		if exists {
+			if err := r.claimSecret(ctx, &existing, v); err != nil {
+				return "", err
+			}
 		}
 
 		if err == nil && existing.Annotations[credentials.RotationNonceAnnotation] == v.Spec.RotationNonce && len(existing.Data["token"]) > 0 {
@@ -348,7 +351,19 @@ func (r *managedReconciler) reconcile(ctx context.Context, api *forgeapi.Client,
 		if err := mintRobotToken(ctx, api, v, password, &created); err != nil {
 			return "", err
 		}
-		secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: v.Namespace, Annotations: map[string]string{credentials.RotationNonceAnnotation: v.Spec.RotationNonce}}, Type: corev1.SecretTypeOpaque, Data: map[string][]byte{"token": []byte(created.SHA1)}}
+
+		secret := &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      name,
+				Namespace: v.Namespace,
+				Annotations: map[string]string{
+					credentials.RotationNonceAnnotation: v.Spec.RotationNonce,
+					secretOwnerAnnotation:               secretOwner(v),
+				},
+			},
+			Type: corev1.SecretTypeOpaque,
+			Data: map[string][]byte{"token": []byte(created.SHA1)},
+		}
 		if exists {
 			secret.ResourceVersion = existing.ResourceVersion
 			err = r.Update(ctx, secret)

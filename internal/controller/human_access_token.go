@@ -111,11 +111,12 @@ func (r *managedReconciler) reconcileHumanAccessToken(ctx context.Context, api *
 	exists := err == nil
 	rotating := false
 	if exists {
-		nonce, managed := existing.Annotations[credentials.RotationNonceAnnotation]
-		if !managed {
-			// Without this, secretName could overwrite an unrelated Secret.
-			return "", errors.New("access token secretName refers to a Secret this operator did not create")
+		// Without this, secretName could overwrite an unrelated Secret.
+		if err := r.claimSecret(ctx, &existing, v); err != nil {
+			return "", err
 		}
+
+		nonce := existing.Annotations[credentials.RotationNonceAnnotation]
 		rotating = nonce != v.Spec.RotationNonce
 		if !rotating && len(existing.Data["token"]) > 0 {
 			if id, ok := recordedTokenID(v.Status.RemoteID); ok {
@@ -148,7 +149,19 @@ func (r *managedReconciler) reconcileHumanAccessToken(ctx context.Context, api *
 	if created.SHA1 == "" {
 		return "", errors.New("token response had no value")
 	}
-	secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: v.Namespace, Annotations: map[string]string{credentials.RotationNonceAnnotation: v.Spec.RotationNonce}}, Type: corev1.SecretTypeOpaque, Data: map[string][]byte{"token": []byte(created.SHA1)}}
+
+	secret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      name,
+			Namespace: v.Namespace,
+			Annotations: map[string]string{
+				credentials.RotationNonceAnnotation: v.Spec.RotationNonce,
+				secretOwnerAnnotation:               secretOwner(v),
+			},
+		},
+		Type: corev1.SecretTypeOpaque,
+		Data: map[string][]byte{"token": []byte(created.SHA1)},
+	}
 	if exists {
 		secret.ResourceVersion = existing.ResourceVersion
 		err = r.Update(ctx, secret)

@@ -2097,8 +2097,13 @@ func TestDeleteOwnedSecretSkipsUnannotatedSecret_K7(t *testing.T) {
 	r, _, _ := robotHarness(t, nil, unrelated, robotSecret(""))
 
 	ctx := context.Background()
+
+	owner := &forgev1.ForgejoAccessToken{ObjectMeta: metav1.ObjectMeta{
+		Name: "reader", Namespace: "argo",
+	}}
+
 	for _, name := range []string{"app-db", "reader-token", "absent"} {
-		if err := r.deleteOwnedSecret(ctx, "argo", name); err != nil {
+		if err := r.deleteOwnedSecret(ctx, owner, name); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
 	}

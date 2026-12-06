@@ -244,7 +244,12 @@ func (r *OrganizationReconciler) Reconcile(ctx context.Context, req ctrl.Request
 				return ctrl.Result{}, r.Update(ctx, &object)
 			}
 		}
-		return ctrl.Result{}, nil
+
+		if err == nil {
+			return ctrl.Result{}, nil
+		}
+
+		// A failed remote delete keeps the finalizer: report it and retry.
 	}
 	if err == nil && object.Spec.DeletionPolicy == forgev1.DeletionPolicyDelete && !contains(object.Finalizers, finalizer) {
 		object.Finalizers = append(object.Finalizers, finalizer)
@@ -315,7 +320,12 @@ func (r *RepositoryReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 				return ctrl.Result{}, r.Update(ctx, &object)
 			}
 		}
-		return ctrl.Result{}, nil
+
+		if err == nil {
+			return ctrl.Result{}, nil
+		}
+
+		// A failed remote delete keeps the finalizer: report it and retry.
 	}
 	if err == nil && object.Spec.DeletionPolicy == forgev1.DeletionPolicyDelete && !contains(object.Finalizers, finalizer) {
 		object.Finalizers = append(object.Finalizers, finalizer)

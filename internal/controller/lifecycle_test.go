@@ -865,3 +865,174 @@ func TestTeamRecordsIDWhenRepoGrantFails_K8(t *testing.T) {
 
 	requireRequested(t, *requests, "DELETE teams/42")
 }
+
+// registeredSSHKey is a fixture mutation: the key is registered as id 41.
+func registeredSSHKey(key *forgev1.ForgejoSSHKey) {
+	key.Status.RemoteID = "41"
+}
+
+type testClock struct{ now time.Time }
+
+func (c *testClock) Now() time.Time { return c.now }
+
+// K21: withdrawing SSH authorization must revoke the registered key, after
+// two unauthorized observations at least 60s apart, like GPG.
+func TestSSHKeyRevokedAfterAuthorizationWithdrawn_K21(t *testing.T) {
+	r, kube, req, forgejo := sshKeyFixture(t, nil, registeredSSHKey)
+	forgejo.keys = []remoteSSHKey{{ID: 41, Fingerprint: signingKeyFingerprint}}
+	clock := &testClock{now: time.Date(2026, 12, 6, 12, 0, 0, 500, time.UTC)}
+	r.Now = clock.Now
+	ctx := context.Background()
+
+	for _, step := range []time.Duration{0, 59 * time.Second} {
+		clock.now = clock.now.Add(step)
+
+		if _, err := r.Reconcile(ctx, req); err != nil {
+			t.Fatal(err)
+		}
+
+		if forgejo.count("DELETE") != 0 {
+			t.Fatalf("revoked before the 60s debounce: %v", forgejo.requests)
+		}
+	}
+
+	if storedSSHKey(t, kube, req).Status.UnauthorizedSince == nil {
+		t.Fatal("first unauthorized observation not recorded")
+	}
+
+	clock.now = clock.now.Add(2 * time.Second)
+
+	if _, err := r.Reconcile(ctx, req); err != nil {
+		t.Fatal(err)
+	}
+
+	stored := storedSSHKey(t, kube, req)
+	if forgejo.count("DELETE user/keys/41") != 1 ||
+		stored.Status.RemoteID != "" {
+		t.Fatalf(
+			"key not revoked: remoteID=%q requests=%v",
+			stored.Status.RemoteID,
+			forgejo.requests,
+		)
+	}
+}
+
+// K21: an authorized observation clears the debounce.
+func TestSSHKeyAuthorizedObservationClearsDebounce_K21(t *testing.T) {
+	since := metav1.NewTime(time.Now().Add(-time.Hour))
+	policy := &forgev1.SSHKeyPolicy{AllowedUsers: []string{"jake"}}
+	r, kube, req, forgejo := sshKeyFixture(
+		t,
+		policy,
+		func(key *forgev1.ForgejoSSHKey) {
+			registeredSSHKey(key)
+
+			key.Status.UnauthorizedSince = &since
+		},
+	)
+	forgejo.keys = []remoteSSHKey{{ID: 41, Fingerprint: signingKeyFingerprint}}
+
+	if _, err := r.Reconcile(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+
+	stored := storedSSHKey(t, kube, req)
+	if stored.Status.UnauthorizedSince != nil || forgejo.count("DELETE") != 0 {
+		t.Fatalf(
+			"unauthorizedSince=%v requests=%v",
+			stored.Status.UnauthorizedSince,
+			forgejo.requests,
+		)
+	}
+}
+
+// K21: promoting the target to site administrator revokes immediately.
+func TestSSHKeyAdminPromotionRevokesImmediately_K21(t *testing.T) {
+	policy := &forgev1.SSHKeyPolicy{AllowedUsers: []string{"jake"}}
+	r, kube, req, forgejo := sshKeyFixture(t, policy, registeredSSHKey)
+	forgejo.keys = []remoteSSHKey{{ID: 41, Fingerprint: signingKeyFingerprint}}
+	forgejo.admin = true
+
+	if _, err := r.Reconcile(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+
+	stored := storedSSHKey(t, kube, req)
+	if forgejo.count("DELETE user/keys/41") != 1 ||
+		stored.Status.RemoteID != "" {
+		t.Fatalf(
+			"admin target not revoked: remoteID=%q requests=%v",
+			stored.Status.RemoteID,
+			forgejo.requests,
+		)
+	}
+}
+
+// K21: revocation must not delete a key a live peer CR still declares.
+func TestSSHKeyRevocationSparesDeclaredKey_K21(t *testing.T) {
+	since := metav1.NewTime(time.Now().Add(-time.Hour))
+	r, kube, req, forgejo := sshKeyFixture(
+		t,
+		nil,
+		func(key *forgev1.ForgejoSSHKey) {
+			registeredSSHKey(key)
+
+			key.Status.UnauthorizedSince = &since
+		},
+	)
+	forgejo.keys = []remoteSSHKey{{ID: 41, Fingerprint: signingKeyFingerprint}}
+
+	peer := storedSSHKey(t, kube, req).DeepCopy()
+
+	peer.Name, peer.ResourceVersion, peer.Status = "peer", "", forgev1.SSHKeyStatus{}
+	if err := kube.Create(context.Background(), peer); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := r.Reconcile(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+
+	if forgejo.count("DELETE") != 0 {
+		t.Fatalf("revoked a key a live peer declares: %v", forgejo.requests)
+	}
+}
+
+// K21: an indeterminate observation (the provider cannot be read) resets the
+// debounce and never revokes.
+func TestSSHKeyIndeterminateObservationResetsDebounce_K21(t *testing.T) {
+	since := metav1.NewTime(time.Now().Add(-time.Hour))
+	r, kube, req, forgejo := sshKeyFixture(
+		t,
+		nil,
+		func(key *forgev1.ForgejoSSHKey) {
+			registeredSSHKey(key)
+
+			key.Status.UnauthorizedSince = &since
+		},
+	)
+	forgejo.keys = []remoteSSHKey{{ID: 41, Fingerprint: signingKeyFingerprint}}
+
+	provider := &forgev1.ForgejoProvider{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "code-jakeschurch",
+			Namespace: "forgejo",
+		},
+	}
+	if err := kube.Delete(context.Background(), provider); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := r.Reconcile(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+
+	stored := storedSSHKey(t, kube, req)
+	if stored.Status.UnauthorizedSince != nil || forgejo.count("DELETE") != 0 {
+		t.Fatalf(
+			"unauthorizedSince=%v requests=%v",
+			stored.Status.UnauthorizedSince,
+			forgejo.requests,
+		)
+	}
+}

@@ -184,6 +184,13 @@ spec:
                 type: integer
               remoteID:
                 type: string
+              unauthorizedSince:
+                description: |-
+                  UnauthorizedSince is when the provider policy was first seen to no
+                  longer authorize this key. A second such observation at least 60s later
+                  deletes the registered key; an authorized observation clears it.
+                format: date-time
+                type: string
               verificationURL:
                 description: VerificationURL is the settings page where the owner
                   proves possession.

@@ -35,9 +35,16 @@ const sshUnverifiedRequeue = 2 * time.Minute
 // settings form (there is no API route). The operator holds neither the private
 // key nor a web session as the user, so it registers the key, never recreates
 // it (a new key is unverified), and reports where the owner completes the proof.
-type SSHKeyReconciler struct{ Reconciler }
+type SSHKeyReconciler struct {
+	Reconciler
+	// Now is a test seam for the deauthorization debounce.
+	Now func() time.Time
+}
 
 var errSSHUnauthorized = errors.New("SSH key management is not authorized")
+var errSSHAdmin = fmt.Errorf(
+	"%w: site administrator target", errSSHUnauthorized,
+)
 
 // sshKeyConflictError reports a fingerprint Forgejo already has elsewhere:
 // another account's key or a deploy key. Fingerprints are instance-unique.
@@ -179,7 +186,7 @@ func (r *SSHKeyReconciler) authorizedSSHClient(ctx context.Context, key *forgev1
 		return nil, nil, err
 	}
 	if admin {
-		return nil, nil, &sshUnauthorizedError{fmt.Errorf("%w: site administrator target", errSSHUnauthorized)}
+		return nil, nil, &sshUnauthorizedError{errSSHAdmin}
 	}
 	return api, &provider, nil
 }
@@ -187,8 +194,10 @@ func (r *SSHKeyReconciler) authorizedSSHClient(ctx context.Context, key *forgev1
 func (r *SSHKeyReconciler) reconcileSSHKey(ctx context.Context, key *forgev1.ForgejoSSHKey, fingerprint string) error {
 	api, provider, err := r.authorizedSSHClient(ctx, key)
 	if err != nil {
-		return err
+		return r.observeUnauthorized(ctx, key, err)
 	}
+
+	key.Status.UnauthorizedSince = nil
 	base := provider.Spec.ExternalURL
 	if base == "" {
 		base = provider.Spec.URL
@@ -224,6 +233,75 @@ func (r *SSHKeyReconciler) reconcileSSHKey(ctx context.Context, key *forgev1.For
 	key.Status.RemoteID = strconv.FormatInt(remote.ID, 10)
 	key.Status.Verified = remote.Verified
 	return nil
+}
+
+// observeUnauthorized revokes the recorded key once authorization is
+// withdrawn: on a second definitive refusal at least 60s after the first, or
+// at once for a site administrator target. An indeterminate failure resets
+// the debounce, as for GPG keys. It returns authErr unless revocation fails.
+func (r *SSHKeyReconciler) observeUnauthorized(
+	ctx context.Context,
+	key *forgev1.ForgejoSSHKey,
+	authErr error,
+) error {
+	var unauthorized *sshUnauthorizedError
+
+	if !errors.As(authErr, &unauthorized) || key.Status.RemoteID == "" {
+		key.Status.UnauthorizedSince = nil
+
+		return authErr
+	}
+
+	now := r.now()
+	isAdmin := errors.Is(authErr, errSSHAdmin)
+
+	if !isAdmin && key.Status.UnauthorizedSince == nil {
+		// metav1.Time persists whole seconds: round up so serialization can
+		// never shorten the debounce.
+		since := metav1.NewTime(now.Add(time.Second - 1).Truncate(time.Second))
+		key.Status.UnauthorizedSince = &since
+
+		return authErr
+	}
+
+	isDebounced := key.Status.UnauthorizedSince != nil &&
+		!now.Before(key.Status.UnauthorizedSince.Add(time.Minute))
+
+	isDue := isAdmin || isDebounced
+	if !isDue {
+		return authErr
+	}
+
+	// Revocation only reduces access: it needs the provider, not policy. A
+	// live peer that still declares the key keeps it.
+	err := r.deleteUnlessDeclared(ctx, key, func() error {
+		api, err := r.providerClient(
+			ctx, sshProviderNS(key), key.Spec.ProviderRef,
+		)
+		if err != nil {
+			return err
+		}
+
+		return deleteSSHKey(ctx, api, key)
+	})
+	if err != nil {
+		return fmt.Errorf(
+			"%w; revoking the registered key failed: %w", authErr, err,
+		)
+	}
+
+	key.Status.RemoteID, key.Status.Verified = "", nil
+	key.Status.UnauthorizedSince = nil
+
+	return authErr
+}
+
+func (r *SSHKeyReconciler) now() time.Time {
+	if r.Now != nil {
+		return r.Now()
+	}
+
+	return time.Now()
 }
 
 // findSSHKey returns the user's key with this fingerprint. It must use

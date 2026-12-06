@@ -240,6 +240,17 @@ reports `Ready=False, reason=KeyInUse`. `deletionPolicy` defaults to `Orphan`;
 That removal only reduces access, so it needs the provider but not current
 `sshKeys` authorization.
 
+Withdrawing authorization withdraws the key, as for GPG keys, whatever the
+`deletionPolicy`. When the provider no longer lists the user in
+`sshKeys.allowedUsers` (or the CR's namespace in `sshKeys.allowedNamespaces`),
+the first such observation is recorded in `status.unauthorizedSince`; a second
+one at least 60 seconds later deletes the recorded key (only the key with
+`status.remoteID` that still carries the declared fingerprint, and not while a
+live peer CR declares it) and clears `status.remoteID`. Promotion of the user to site administrator deletes it at
+once. An authorized or indeterminate observation (for example a failed API
+call) resets the debounce. This also removes a key the user had registered
+before the CR adopted it, and its ownership proof is lost with it.
+
 ```yaml
 apiVersion: forgejo.jakeschurch.com/v1alpha1
 kind: ForgejoSSHKey

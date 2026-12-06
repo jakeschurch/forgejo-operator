@@ -207,8 +207,14 @@ func TestDuplicateNaturalKeyRejected(t *testing.T) {
 	second.Name = "second"
 	kube := fake.NewClientBuilder().WithScheme(scheme).WithObjects(first, second).Build()
 	reconciler := Reconciler{Client: kube}
+	// Equal creation times: the name breaks the tie, so exactly one proceeds.
 	err := reconciler.ensureUniqueOwner(context.Background(), first)
-	if err == nil || !strings.Contains(err.Error(), "second") {
+	if err != nil {
+		t.Fatalf("first claim must win, got %v", err)
+	}
+
+	err = reconciler.ensureUniqueOwner(context.Background(), second)
+	if err == nil || !strings.Contains(err.Error(), "first") {
 		t.Fatalf("expected duplicate owner, got %v", err)
 	}
 }

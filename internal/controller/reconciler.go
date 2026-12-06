@@ -28,26 +28,79 @@ type Reconciler struct {
 	Transport http.RoundTripper
 }
 
-func (r *Reconciler) ensureUniqueOwner(ctx context.Context, object client.Object) error {
-	list := listFor(object)
-	if list == nil {
-		return nil
-	}
-	if err := r.List(ctx, list, client.InNamespace(object.GetNamespace())); err != nil {
-		return fmt.Errorf("list duplicate owners: %w", err)
-	}
-	items, err := apimeta.ExtractList(list)
+// ensureUniqueOwner fences the remote object to one CR. The oldest live
+// claim (creationTimestamp, then name) wins; newer claims wait. Only the
+// winner reconciles, so only it ever records a remote ID.
+func (r *Reconciler) ensureUniqueOwner(
+	ctx context.Context,
+	object client.Object,
+) error {
+	peers, err := r.claimPeers(ctx, object)
 	if err != nil {
-		return fmt.Errorf("inspect duplicate owners: %w", err)
+		return err
 	}
-	key := naturalKey(object)
-	for _, item := range items {
-		other, ok := item.(client.Object)
-		if ok && other.GetName() != object.GetName() && naturalKey(other) == key {
-			return fmt.Errorf("remote natural key %q is already claimed by %s", key, other.GetName())
+
+	for _, peer := range peers {
+		if outranks(peer, object) {
+			return fmt.Errorf(
+				"remote natural key %q is already claimed by %s",
+				naturalKey(object), peer.GetName(),
+			)
 		}
 	}
+
 	return nil
+}
+
+// claimPeers returns the other live (not terminating) objects of object's
+// kind that declare the same remote object.
+func (r *Reconciler) claimPeers(
+	ctx context.Context,
+	object client.Object,
+) ([]client.Object, error) {
+	list := listFor(object)
+	if list == nil {
+		return nil, nil
+	}
+
+	namespace := client.InNamespace(object.GetNamespace())
+	if err := r.List(ctx, list, namespace); err != nil {
+		return nil, fmt.Errorf("list duplicate owners: %w", err)
+	}
+
+	items, err := apimeta.ExtractList(list)
+	if err != nil {
+		return nil, fmt.Errorf("inspect duplicate owners: %w", err)
+	}
+
+	key := naturalKey(object)
+
+	var peers []client.Object
+
+	for _, item := range items {
+		other, ok := item.(client.Object)
+		if !ok || other.GetName() == object.GetName() {
+			continue
+		}
+
+		isLive := other.GetDeletionTimestamp().IsZero()
+		if isLive && naturalKey(other) == key {
+			peers = append(peers, other)
+		}
+	}
+
+	return peers, nil
+}
+
+// outranks reports whether a's claim precedes b's: deterministic, so exactly
+// one of two duplicates proceeds.
+func outranks(a, b client.Object) bool {
+	at, bt := a.GetCreationTimestamp(), b.GetCreationTimestamp()
+	if !at.Equal(&bt) {
+		return at.Before(&bt)
+	}
+
+	return a.GetName() < b.GetName()
 }
 
 func listFor(object client.Object) client.ObjectList {
@@ -238,7 +291,9 @@ func (r *Reconciler) finalize(
 
 	isDelete := f.spec.DeletionPolicy == forgev1.DeletionPolicyDelete
 	if isDelete && (f.status.RemoteID != "" || f.isFoundWithoutID) {
-		err = r.deleteWithProvider(ctx, f)
+		err = r.deleteUnlessDeclared(ctx, f.object, func() error {
+			return r.deleteWithProvider(ctx, f)
+		})
 	}
 
 	if err == nil {
@@ -263,6 +318,22 @@ func (r *Reconciler) finalize(
 	}
 
 	return ctrl.Result{RequeueAfter: time.Minute}, nil
+}
+
+// deleteUnlessDeclared runs removeRemote unless a live peer still declares
+// the remote object: it will adopt it, so deleting it would destroy state
+// someone else owns. Checked before any provider access.
+func (r *Reconciler) deleteUnlessDeclared(
+	ctx context.Context,
+	object client.Object,
+	removeRemote func() error,
+) error {
+	peers, err := r.claimPeers(ctx, object)
+	if err != nil || len(peers) > 0 {
+		return err
+	}
+
+	return removeRemote()
 }
 
 func (r *Reconciler) deleteWithProvider(

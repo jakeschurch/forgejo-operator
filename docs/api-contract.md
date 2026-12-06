@@ -13,6 +13,13 @@ are found by destination URL), releases its finalizer without a provider. A
 `Delete` object whose provider, token Secret or authorization is unusable keeps
 its finalizer, reports `Ready=False, reason=ProviderUnavailable` and retries with
 backoff; set `deletionPolicy: Orphan` to release it without deleting remotely.
+
+Two CRs of one kind that declare the same remote object do not both manage it.
+The oldest live claim (`creationTimestamp`, then name) reconciles; newer claims
+report `Ready=False` ("already claimed by") until it goes. Terminating CRs never
+claim. A `Delete` CR being deleted while a live peer still declares its remote
+object releases its finalizer **without** deleting it, because the peer will
+adopt it. This makes a GitOps rename (new CR created, old one pruned) safe.
 Generated values are stable and rotate only when `rotationNonce` changes.
 
 `ForgejoProvider.spec.requestTimeout` is a Go duration the apiserver validates

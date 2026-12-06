@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	forgev1 "github.com/jakeschurch/forgejo-operator/api/v1alpha1"
 	corev1 "k8s.io/api/core/v1"
@@ -20,7 +21,9 @@ import (
 )
 
 // lifecycleProvider returns a provider and its token Secret in namespace.
-func lifecycleProvider(namespace, name, url string) []client.Object {
+func lifecycleProvider(namespace, url string) []client.Object {
+	const name = "code"
+
 	return []client.Object{
 		&corev1.Secret{
 			ObjectMeta: metav1.ObjectMeta{
@@ -159,7 +162,7 @@ func TestOrgRepoFailedDeleteIsReportedAndRetried_K2(t *testing.T) {
 		}
 		kube := lifecycleKube(
 			append(
-				lifecycleProvider("forgejo", "code", "http://forgejo.invalid"),
+				lifecycleProvider("forgejo", "http://forgejo.invalid"),
 				object,
 			)...)
 		transport, requests := recordingForgejo(fail)
@@ -199,7 +202,7 @@ func TestOrgRepoFailedDeleteIsReportedAndRetried_K2(t *testing.T) {
 		}
 		kube := lifecycleKube(
 			append(
-				lifecycleProvider("forgejo", "code", "http://forgejo.invalid"),
+				lifecycleProvider("forgejo", "http://forgejo.invalid"),
 				object,
 			)...)
 		transport, requests := recordingForgejo(fail)
@@ -498,7 +501,7 @@ func TestRepositoryRecordsRemoteIDBeforeSettings_K1(t *testing.T) {
 	}
 	kube := lifecycleKube(
 		append(
-			lifecycleProvider("forgejo", "code", "http://forgejo.invalid"),
+			lifecycleProvider("forgejo", "http://forgejo.invalid"),
 			object,
 		)...)
 	transport, _ := recordingForgejo(func(method, _ string) (int, string) {
@@ -537,5 +540,186 @@ func TestRepositoryRecordsRemoteIDBeforeSettings_K1(t *testing.T) {
 			"remoteID=%q, want 9 recorded once the repository exists",
 			stored.Status.RemoteID,
 		)
+	}
+}
+
+func requestFor(object client.Object) ctrl.Request {
+	return ctrl.Request{NamespacedName: client.ObjectKeyFromObject(object)}
+}
+
+func readyOf(
+	t *testing.T,
+	kube client.Client,
+	object client.Object,
+) *metav1.Condition {
+	t.Helper()
+
+	stored := storedObject(t, kube, object)
+	if stored == nil {
+		t.Fatalf("%s is gone", object.GetName())
+	}
+
+	_, status := managedFields(stored)
+
+	if status == nil {
+		switch v := stored.(type) {
+		case *forgev1.ForgejoOrganization:
+			status = &v.Status
+
+		case *forgev1.ForgejoRepository:
+			status = &v.Status
+
+		case *forgev1.ForgejoSSHKey:
+			status = &v.Status.CommonStatus
+		}
+	}
+
+	return conditionOf(status.Conditions)
+}
+
+// K3: a GitOps rename creates B before pruning A. The older claim wins, the
+// newer one waits, and A's deletion must neither block on B nor delete the
+// remote org B is about to adopt.
+func TestDuplicateOwnerRenameFlow_K3(t *testing.T) {
+	older := metav1.NewTime(metav1.Now().Add(-time.Hour))
+	a := &forgev1.ForgejoOrganization{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:              "a",
+			Namespace:         "argo",
+			CreationTimestamp: older,
+			Finalizers:        []string{finalizer},
+		},
+		Spec: forgev1.OrganizationSpec{
+			CommonSpec: forgev1.CommonSpec{
+				ProviderRef:    "code",
+				DeletionPolicy: forgev1.DeletionPolicyDelete,
+			},
+			Name: "acme",
+		},
+		Status: forgev1.CommonStatus{RemoteID: "7"},
+	}
+	b := a.DeepCopy()
+	b.Name = "b"
+	b.CreationTimestamp = metav1.Now()
+	b.Finalizers = nil
+	b.Status = forgev1.CommonStatus{}
+
+	kube := lifecycleKube(
+		append(
+			lifecycleProvider("argo", "http://argo-forgejo.invalid"),
+			a,
+			b,
+		)...)
+	transport, requests := recordingForgejo(
+		func(string, string) (int, string) { return http.StatusOK, `{"id":7}` },
+	)
+	r := &OrganizationReconciler{Reconciler{Client: kube, Transport: transport}}
+	ctx := context.Background()
+
+	for _, object := range []client.Object{a, b} {
+		if _, err := r.Reconcile(ctx, requestFor(object)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if ready := readyOf(t, kube, a); ready.Status != metav1.ConditionTrue {
+		t.Fatalf("older claim a must win: %+v", ready)
+	}
+
+	waiting := readyOf(t, kube, b)
+	isWaiting := waiting.Status == metav1.ConditionFalse &&
+		strings.Contains(waiting.Message, "already claimed by")
+
+	if !isWaiting {
+		t.Fatalf("newer claim b must wait: %+v", waiting)
+	}
+
+	if err := kube.Delete(ctx, storedObject(t, kube, a)); err != nil {
+		t.Fatal(err)
+	}
+
+	*requests = nil
+
+	if _, err := r.Reconcile(ctx, requestFor(a)); err != nil {
+		t.Fatal(err)
+	}
+
+	if stored := storedObject(t, kube, a); stored != nil {
+		t.Fatalf("a not released: %v", stored.GetFinalizers())
+	}
+
+	for _, request := range *requests {
+		if strings.HasPrefix(request, http.MethodDelete) {
+			t.Fatalf("a deleted the org b still declares: %v", *requests)
+		}
+	}
+
+	if _, err := r.Reconcile(ctx, requestFor(b)); err != nil {
+		t.Fatal(err)
+	}
+
+	var stored forgev1.ForgejoOrganization
+
+	if err := kube.Get(
+		ctx,
+		client.ObjectKeyFromObject(b),
+		&stored,
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	ready := conditionOf(stored.Status.Conditions)
+	isOwner := ready.Status == metav1.ConditionTrue &&
+		stored.Status.RemoteID == "7"
+
+	if !isOwner {
+		t.Fatalf(
+			"b did not take over: ready=%+v remoteID=%q",
+			ready,
+			stored.Status.RemoteID,
+		)
+	}
+}
+
+// K3: a Delete-policy object must not delete a remote object that a live
+// peer still declares, whichever of them recorded the id.
+func TestDeleteWithLivePeerSkipsRemoteDelete_K3(t *testing.T) {
+	for _, kind := range lifecycleKinds() {
+		t.Run(kind.name, func(t *testing.T) {
+			peer := kind.object(forgev1.DeletionPolicyDelete, "")
+			peer.SetName("y")
+			peer.SetDeletionTimestamp(nil)
+			peer.SetFinalizers(nil)
+
+			objects := append(
+				lifecycleProvider("forgejo", "http://forgejo.invalid"),
+				kind.object(forgev1.DeletionPolicyDelete, "7"),
+				peer,
+			)
+			kube := lifecycleKube(objects...)
+			transport, requests := recordingForgejo(
+				func(string, string) (int, string) { return http.StatusOK, "{}" },
+			)
+
+			if _, err := kind.reconciler(kube, transport).
+				Reconcile(context.Background(), lifecycleRequest); err != nil {
+				t.Fatal(err)
+			}
+
+			if stored := storedObject(
+				t,
+				kube,
+				kind.object("", ""),
+			); stored != nil {
+				t.Fatalf("finalizer kept: %v", stored.GetFinalizers())
+			}
+
+			if len(*requests) != 0 {
+				t.Fatalf(
+					"remote touched while a live peer declares it: %v",
+					*requests,
+				)
+			}
+		})
 	}
 }

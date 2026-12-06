@@ -87,7 +87,9 @@ func (r *SSHKeyReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 		}
 		err = nil
 		if key.Spec.DeletionPolicy == forgev1.DeletionPolicyDelete && key.Status.RemoteID != "" {
-			err = r.deleteRecordedSSHKey(ctx, &key)
+			err = r.deleteUnlessDeclared(ctx, &key, func() error {
+				return r.deleteRecordedSSHKey(ctx, &key)
+			})
 		}
 		if err == nil {
 			key.Finalizers = remove(key.Finalizers, finalizer)

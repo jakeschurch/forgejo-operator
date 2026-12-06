@@ -304,6 +304,19 @@ displayed, so commits already pushed show as Verified afterwards. Forgejo before
 17 does not report `verified` over the API; the condition is then
 `Unknown, reason=VerificationNotReported`.
 
+## Push mirrors
+
+Before creating a push mirror or rotating its credential, the operator reads the
+advertised refs of the destination URL (for example `https://github.com/...`) from
+the operator pod. The pod therefore needs egress to the destination; otherwise the
+mirror stays `Ready=False` with reason `DestinationRefsUnreadable`. The chart's
+NetworkPolicy allows this through `networkPolicy.mirrorEgress` (default enabled):
+TCP `ports` (default 443) to `0.0.0.0/0` except RFC1918, `100.64.0.0/10`,
+`169.254.0.0/16` and any extra CIDRs in `networkPolicy.mirrorEgress.except`. The
+trade-off is that the pod can reach any public host on those ports; in-cluster
+egress stays closed. Add your pod and service CIDRs to `except` when they are not
+RFC1918. Disable the value and allow specific destinations yourself to lock down.
+
 ## Repository merge detection
 
 `ForgejoRepository.spec.website` sets the homepage link in the repository header.

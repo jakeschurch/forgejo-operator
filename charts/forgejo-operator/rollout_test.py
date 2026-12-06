@@ -102,6 +102,23 @@ class RolloutContractTest(unittest.TestCase):
                     self.assertEqual(endpoint["scheme"], "http")
                     self.assertNotIn("bearerTokenFile", endpoint)
 
+    def test_mirror_egress_K11(self):
+        def mirror_rules(*args):
+            policy = next(d for d in self.render(*args) if d["kind"] == "NetworkPolicy")
+            return [r for r in policy["spec"]["egress"]
+                    if any("ipBlock" in peer and peer["ipBlock"]["cidr"] == "0.0.0.0/0" for peer in r["to"])]
+
+        rules = mirror_rules()
+        self.assertEqual(len(rules), 1)
+        self.assertEqual(rules[0]["ports"], [{"protocol": "TCP", "port": 443}])
+        self.assertEqual(rules[0]["to"][0]["ipBlock"]["except"], [
+            "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "169.254.0.0/16"])
+        custom = mirror_rules("--set", "networkPolicy.mirrorEgress.ports={443,22}",
+                              "--set", "networkPolicy.mirrorEgress.except={10.0.0.0/8}")
+        self.assertEqual([p["port"] for p in custom[0]["ports"]], [443, 22])
+        self.assertEqual(custom[0]["to"][0]["ipBlock"]["except"], ["10.0.0.0/8"])
+        self.assertEqual(mirror_rules("--set", "networkPolicy.mirrorEgress.enabled=false"), [])
+
 
 if __name__ == "__main__":
     unittest.main()

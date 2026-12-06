@@ -23,6 +23,21 @@ networkPolicy:
   ciliumApiServerEntity:
     enabled: false
     port: 6443
+  # The push-mirror destination guard reads refs from the mirror destination
+  # (e.g. https://github.com) before creating or rotating a mirror. Without
+  # this rule those mirrors stay Ready=False DestinationRefsUnreadable.
+  # Trade-off: the operator pod may reach any public IP on these ports. Private
+  # ranges stay blocked; add your pod/service CIDRs to `except` if they are not
+  # RFC1918. Set enabled=false and allow your destinations yourself to lock down.
+  mirrorEgress:
+    enabled: true
+    ports: [443]
+    except:
+      - 10.0.0.0/8
+      - 172.16.0.0/12
+      - 192.168.0.0/16
+      - 100.64.0.0/10
+      - 169.254.0.0/16
 metrics:
   secure: true
   port: 8443

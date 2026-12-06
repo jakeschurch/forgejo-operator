@@ -87,14 +87,22 @@ func (r *SSHKeyReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 		}
 		err = nil
 		if key.Spec.DeletionPolicy == forgev1.DeletionPolicyDelete && key.Status.RemoteID != "" {
-			err = r.deleteSSHKey(ctx, &key)
+			err = r.deleteRecordedSSHKey(ctx, &key)
 		}
 		if err == nil {
 			key.Finalizers = remove(key.Finalizers, finalizer)
 			return ctrl.Result{}, r.Update(ctx, &key)
 		}
 		// A failed remote delete keeps the finalizer: report it and retry.
-		return r.writeSSHStatus(ctx, &key, err)
+		result, statusErr := r.writeSSHStatus(ctx, &key, err)
+
+		var unavailable *providerUnavailableError
+
+		if statusErr == nil && errors.As(err, &unavailable) {
+			return ctrl.Result{}, err
+		}
+
+		return result, statusErr
 	}
 	if err == nil && key.Spec.DeletionPolicy == forgev1.DeletionPolicyDelete && !contains(key.Finalizers, finalizer) {
 		key.Finalizers = append(key.Finalizers, finalizer)
@@ -233,11 +241,25 @@ func findSSHKey(ctx context.Context, api *forgeapi.Client, user, fingerprint str
 	return nil, nil
 }
 
-func (r *SSHKeyReconciler) deleteSSHKey(ctx context.Context, key *forgev1.ForgejoSSHKey) error {
-	api, _, err := r.authorizedSSHClient(ctx, key)
+// deleteRecordedSSHKey deletes the recorded key. That only reduces access,
+// so it needs the provider but not current sshKeys authorization.
+func (r *SSHKeyReconciler) deleteRecordedSSHKey(
+	ctx context.Context,
+	key *forgev1.ForgejoSSHKey,
+) error {
+	api, err := r.providerClient(ctx, sshProviderNS(key), key.Spec.ProviderRef)
 	if err != nil {
-		return err
+		return &providerUnavailableError{err}
 	}
+
+	return deleteSSHKey(ctx, api, key)
+}
+
+func deleteSSHKey(
+	ctx context.Context,
+	api *forgeapi.Client,
+	key *forgev1.ForgejoSSHKey,
+) error {
 	fingerprint, err := userKeyFingerprint(key.Spec.PublicKey)
 	if err != nil {
 		return nil

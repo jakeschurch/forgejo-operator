@@ -7,6 +7,12 @@ objects are preserved. Collections are pruned only with `prune: true`.
 
 `deletionPolicy` defaults to `Orphan`. `Delete` adds a finalizer and removes the
 remote object before generated Secrets. Orphaning retains generated Secrets.
+Deletion is decided before any provider access: an `Orphan` object, or a
+`Delete` object with no recorded `status.remoteID` (push mirrors excepted, they
+are found by destination URL), releases its finalizer without a provider. A
+`Delete` object whose provider, token Secret or authorization is unusable keeps
+its finalizer, reports `Ready=False, reason=ProviderUnavailable` and retries with
+backoff; set `deletionPolicy: Orphan` to release it without deleting remotely.
 Generated values are stable and rotate only when `rotationNonce` changes.
 
 `ForgejoProvider.spec.requestTimeout` is a Go duration the apiserver validates
@@ -218,6 +224,8 @@ it is never deleted and recreated, because a new key row is unverified.
 fingerprint Forgejo already holds for another account or as a deploy key
 reports `Ready=False, reason=KeyInUse`. `deletionPolicy` defaults to `Orphan`;
 `Delete` removes only the recorded key while it still carries the fingerprint.
+That removal only reduces access, so it needs the provider but not current
+`sshKeys` authorization.
 
 ```yaml
 apiVersion: forgejo.jakeschurch.com/v1alpha1

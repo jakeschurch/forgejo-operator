@@ -8,6 +8,7 @@ import (
 
 	forgev1 "github.com/jakeschurch/forgejo-operator/api/v1alpha1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -15,6 +16,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 )
 
 // lifecycleProvider returns a provider and its token Secret in namespace.
@@ -224,4 +226,316 @@ func TestOrgRepoFailedDeleteIsReportedAndRetried_K2(t *testing.T) {
 		)
 		requireRequested(t, *requests, http.MethodDelete)
 	})
+}
+
+// lifecycleKind builds one kind's deleting object and its reconciler, so the
+// shared deletion rules are tested across Org, Repo, managed kinds and SSH.
+type lifecycleKind struct {
+	name       string
+	object     func(policy forgev1.DeletionPolicy, remoteID string) client.Object
+	reconciler func(kube client.Client, transport http.RoundTripper) reconcile.Reconciler
+	conditions func(object client.Object) []metav1.Condition
+}
+
+func lifecycleKinds() []lifecycleKind {
+	return []lifecycleKind{
+		{
+			name: "organization",
+			object: func(policy forgev1.DeletionPolicy, remoteID string) client.Object {
+				meta, common := deletingCommon(policy)
+
+				return &forgev1.ForgejoOrganization{
+					ObjectMeta: meta,
+					Spec: forgev1.OrganizationSpec{
+						CommonSpec: common,
+						Name:       "acme",
+					},
+					Status: forgev1.CommonStatus{RemoteID: remoteID},
+				}
+			},
+			reconciler: func(kube client.Client, transport http.RoundTripper) reconcile.Reconciler {
+				return &OrganizationReconciler{
+					Reconciler{Client: kube, Transport: transport},
+				}
+			},
+			conditions: func(object client.Object) []metav1.Condition {
+				return object.(*forgev1.ForgejoOrganization).Status.Conditions
+			},
+		},
+		{
+			name: "repository",
+			object: func(policy forgev1.DeletionPolicy, remoteID string) client.Object {
+				meta, common := deletingCommon(policy)
+
+				return &forgev1.ForgejoRepository{
+					ObjectMeta: meta,
+					Spec: forgev1.RepositorySpec{
+						CommonSpec: common,
+						Owner:      "acme",
+						Name:       "app",
+					},
+					Status: forgev1.CommonStatus{RemoteID: remoteID},
+				}
+			},
+			reconciler: func(kube client.Client, transport http.RoundTripper) reconcile.Reconciler {
+				return &RepositoryReconciler{
+					Reconciler{Client: kube, Transport: transport},
+				}
+			},
+			conditions: func(object client.Object) []metav1.Condition {
+				return object.(*forgev1.ForgejoRepository).Status.Conditions
+			},
+		},
+		{
+			name: "team",
+			object: func(policy forgev1.DeletionPolicy, remoteID string) client.Object {
+				meta, common := deletingCommon(policy)
+
+				return &forgev1.ForgejoTeam{
+					ObjectMeta: meta,
+					Spec: forgev1.TeamSpec{
+						CommonSpec:   common,
+						Organization: "acme",
+						Name:         "devs",
+					},
+					Status: forgev1.CommonStatus{RemoteID: remoteID},
+				}
+			},
+			reconciler: func(kube client.Client, transport http.RoundTripper) reconcile.Reconciler {
+				return &managedReconciler{
+					Reconciler: Reconciler{Client: kube, Transport: transport},
+					newObject:  func() client.Object { return &forgev1.ForgejoTeam{} },
+				}
+			},
+			conditions: func(object client.Object) []metav1.Condition {
+				return object.(*forgev1.ForgejoTeam).Status.Conditions
+			},
+		},
+		{
+			name: "sshkey",
+			object: func(policy forgev1.DeletionPolicy, remoteID string) client.Object {
+				meta, common := deletingCommon(policy)
+
+				return &forgev1.ForgejoSSHKey{
+					ObjectMeta: meta,
+					Spec: forgev1.SSHKeySpec{
+						ProviderRef:    common.ProviderRef,
+						User:           "jake",
+						Title:          "signing",
+						PublicKey:      signingKey,
+						DeletionPolicy: policy,
+					},
+					Status: forgev1.SSHKeyStatus{
+						CommonStatus: forgev1.CommonStatus{RemoteID: remoteID},
+					},
+				}
+			},
+			reconciler: func(kube client.Client, transport http.RoundTripper) reconcile.Reconciler {
+				return &SSHKeyReconciler{
+					Reconciler: Reconciler{Client: kube, Transport: transport},
+				}
+			},
+			conditions: func(object client.Object) []metav1.Condition {
+				return object.(*forgev1.ForgejoSSHKey).Status.Conditions
+			},
+		},
+	}
+}
+
+// storedObject re-reads object; nil means the API server finished deleting it.
+func storedObject(
+	t *testing.T,
+	kube client.Client,
+	object client.Object,
+) client.Object {
+	t.Helper()
+
+	stored, ok := object.DeepCopyObject().(client.Object)
+	if !ok {
+		t.Fatal("not a client.Object")
+	}
+
+	err := kube.Get(
+		context.Background(),
+		client.ObjectKeyFromObject(object),
+		stored,
+	)
+	if apierrors.IsNotFound(err) {
+		return nil
+	}
+
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return stored
+}
+
+// K1: with the provider gone (a namespace teardown deletes it first), Orphan
+// and objects with nothing recorded must release; Delete must report
+// ProviderUnavailable, keep the finalizer, and back off.
+func TestDeletionWithoutProvider_K1(t *testing.T) {
+	transport, requests := recordingForgejo(
+		func(string, string) (int, string) { return http.StatusOK, "{}" },
+	)
+
+	for _, kind := range lifecycleKinds() {
+		t.Run(kind.name+"/orphan releases", func(t *testing.T) {
+			kube := lifecycleKube(
+				kind.object(forgev1.DeletionPolicyOrphan, "7"),
+			)
+			if _, err := kind.reconciler(kube, transport).
+				Reconcile(context.Background(), lifecycleRequest); err != nil {
+				t.Fatal(err)
+			}
+
+			if stored := storedObject(
+				t,
+				kube,
+				kind.object("", ""),
+			); stored != nil {
+				t.Fatalf("finalizer kept: %v", stored.GetFinalizers())
+			}
+		})
+		t.Run(kind.name+"/nothing recorded releases", func(t *testing.T) {
+			kube := lifecycleKube(kind.object(forgev1.DeletionPolicyDelete, ""))
+			if _, err := kind.reconciler(kube, transport).
+				Reconcile(context.Background(), lifecycleRequest); err != nil {
+				t.Fatal(err)
+			}
+
+			if stored := storedObject(
+				t,
+				kube,
+				kind.object("", ""),
+			); stored != nil {
+				t.Fatalf("finalizer kept: %v", stored.GetFinalizers())
+			}
+		})
+		t.Run(
+			kind.name+"/delete blocks until flipped to orphan",
+			func(t *testing.T) {
+				kube := lifecycleKube(
+					kind.object(forgev1.DeletionPolicyDelete, "7"),
+				)
+				reconciler := kind.reconciler(kube, transport)
+
+				_, err := reconciler.Reconcile(
+					context.Background(),
+					lifecycleRequest,
+				)
+
+				stored := storedObject(t, kube, kind.object("", ""))
+				if err == nil || stored == nil {
+					t.Fatalf(
+						"err=%v stored=%v: Delete without a provider must back off and keep the object",
+						err,
+						stored,
+					)
+				}
+
+				ready := conditionOf(kind.conditions(stored))
+
+				hasHint := ready != nil &&
+					strings.Contains(ready.Message, "deletionPolicy: Orphan")
+				isUnavailable := ready != nil &&
+					ready.Reason == "ProviderUnavailable"
+				isKept := contains(stored.GetFinalizers(), finalizer)
+				isBlocked := isUnavailable && hasHint && isKept
+
+				if !isBlocked {
+					t.Fatalf(
+						"ready=%+v finalizers=%v",
+						ready,
+						stored.GetFinalizers(),
+					)
+				}
+
+				// The documented escape hatch: flip to Orphan, no provider needed.
+				flipped := kind.object(forgev1.DeletionPolicyOrphan, "7")
+				flipped.SetResourceVersion(stored.GetResourceVersion())
+
+				if err := kube.Update(
+					context.Background(),
+					flipped,
+				); err != nil {
+					t.Fatal(err)
+				}
+
+				if _, err := reconciler.Reconcile(
+					context.Background(),
+					lifecycleRequest,
+				); err != nil {
+					t.Fatal(err)
+				}
+
+				if stored := storedObject(t, kube, flipped); stored != nil {
+					t.Fatalf(
+						"Orphan did not release: %v",
+						stored.GetFinalizers(),
+					)
+				}
+			},
+		)
+	}
+
+	if len(*requests) != 0 {
+		t.Fatalf("Forgejo called without a provider: %v", *requests)
+	}
+}
+
+// K1: deletion is now gated on status.remoteID, so a repository that exists
+// remotely must record it even when a later settings call fails.
+func TestRepositoryRecordsRemoteIDBeforeSettings_K1(t *testing.T) {
+	object := &forgev1.ForgejoRepository{
+		ObjectMeta: metav1.ObjectMeta{Name: "x", Namespace: "forgejo"},
+		Spec: forgev1.RepositorySpec{
+			CommonSpec:  forgev1.CommonSpec{ProviderRef: "code"},
+			Owner:       "acme",
+			Name:        "app",
+			Description: "declared",
+		},
+	}
+	kube := lifecycleKube(
+		append(
+			lifecycleProvider("forgejo", "code", "http://forgejo.invalid"),
+			object,
+		)...)
+	transport, _ := recordingForgejo(func(method, _ string) (int, string) {
+		switch method {
+		case http.MethodGet:
+			return http.StatusNotFound, "{}"
+
+		case http.MethodPost:
+			return http.StatusCreated, `{"id":9}`
+
+		default:
+			return http.StatusInternalServerError, `{"message":"boom"}`
+		}
+	})
+	r := &RepositoryReconciler{Reconciler{Client: kube, Transport: transport}}
+
+	if _, err := r.Reconcile(
+		context.Background(),
+		lifecycleRequest,
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	var stored forgev1.ForgejoRepository
+
+	if err := kube.Get(
+		context.Background(),
+		lifecycleRequest.NamespacedName,
+		&stored,
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	if stored.Status.RemoteID != "9" {
+		t.Fatalf(
+			"remoteID=%q, want 9 recorded once the repository exists",
+			stored.Status.RemoteID,
+		)
+	}
 }

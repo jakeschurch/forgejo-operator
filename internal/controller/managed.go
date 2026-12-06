@@ -48,11 +48,31 @@ func (r *managedReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 	if spec == nil {
 		return ctrl.Result{}, errors.New("unsupported managed object")
 	}
-	api, err := r.providerClient(ctx, providerNS(object.GetNamespace(), *spec), spec.ProviderRef)
+
+	if !object.GetDeletionTimestamp().IsZero() {
+		// A push mirror is found by its destination URL without a recorded id.
+		_, isMirror := object.(*forgev1.ForgejoPushMirror)
+
+		removeRemote := func(api *forgeapi.Client) error {
+			return r.deleteRemoteAndSecrets(ctx, api, object, status)
+		}
+
+		return r.finalize(ctx, finalization{
+			object: object, spec: spec, status: status,
+			isFoundWithoutID: isMirror, removeRemote: removeRemote,
+		})
+	}
+
+	api, err := r.providerClient(
+		ctx,
+		providerNS(object.GetNamespace(), *spec),
+		spec.ProviderRef,
+	)
 	if err == nil {
 		err = r.ensureUniqueOwner(ctx, object)
 	}
-	if err == nil && object.GetDeletionTimestamp().IsZero() {
+
+	if err == nil {
 		if spec.DeletionPolicy == forgev1.DeletionPolicyDelete && !contains(object.GetFinalizers(), finalizer) {
 			object.SetFinalizers(append(object.GetFinalizers(), finalizer))
 			if err = r.Update(ctx, object); err != nil {
@@ -71,30 +91,6 @@ func (r *managedReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 			// id that no longer resolves.
 			status.RemoteID = ""
 		}
-	} else if err == nil {
-		if contains(object.GetFinalizers(), finalizer) {
-			if spec.DeletionPolicy == forgev1.DeletionPolicyDelete {
-				err = r.deleteRemote(ctx, api, object, status.RemoteID)
-				if err == nil {
-					for _, ref := range status.GeneratedSecrets {
-						secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: ref.Name, Namespace: object.GetNamespace()}}
-						if deleteErr := r.Delete(ctx, secret); deleteErr != nil && !apierrors.IsNotFound(deleteErr) {
-							err = deleteErr
-							break
-						}
-					}
-				}
-			}
-			if err == nil {
-				object.SetFinalizers(remove(object.GetFinalizers(), finalizer))
-				return ctrl.Result{}, r.Update(ctx, object)
-			}
-		}
-		if err == nil {
-			return ctrl.Result{}, nil
-		}
-		// A failed remote delete keeps the finalizer: report it and retry, or the
-		// object sits in Terminating with nothing saying why.
 	}
 	setStatus(status, object.GetGeneration(), err)
 	if updateErr := r.Status().Update(ctx, object); updateErr != nil && !apierrors.IsNotFound(updateErr) {
@@ -104,6 +100,32 @@ func (r *managedReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 		return ctrl.Result{RequeueAfter: time.Minute}, nil
 	}
 	return ctrl.Result{RequeueAfter: 10 * time.Minute}, nil
+}
+
+// deleteRemoteAndSecrets removes the remote object, then the generated Secrets.
+func (r *managedReconciler) deleteRemoteAndSecrets(
+	ctx context.Context,
+	api *forgeapi.Client,
+	object client.Object,
+	status *forgev1.CommonStatus,
+) error {
+	err := r.deleteRemote(ctx, api, object, status.RemoteID)
+	if err != nil {
+		return err
+	}
+
+	for _, ref := range status.GeneratedSecrets {
+		secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
+			Name: ref.Name, Namespace: object.GetNamespace(),
+		}}
+
+		err := r.Delete(ctx, secret)
+		if err != nil && !apierrors.IsNotFound(err) {
+			return err
+		}
+	}
+
+	return nil
 }
 
 func managedFields(object client.Object) (*forgev1.CommonSpec, *forgev1.CommonStatus) {

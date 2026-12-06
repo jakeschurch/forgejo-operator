@@ -11,6 +11,7 @@ import (
 	forgev1 "github.com/jakeschurch/forgejo-operator/api/v1alpha1"
 	forgeapi "github.com/jakeschurch/forgejo-operator/internal/forgejo"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -196,6 +197,88 @@ func providerNS(objNamespace string, c forgev1.CommonSpec) string {
 	return objNamespace
 }
 
+// providerUnavailableError blocks a Delete-policy finalizer whose provider,
+// credential or authorization the operator cannot use.
+type providerUnavailableError struct{ err error }
+
+func (e *providerUnavailableError) Error() string {
+	return fmt.Sprintf("cannot delete the remote object: %v; "+
+		"set deletionPolicy: Orphan to release this object without "+
+		"deleting it", e.err)
+}
+
+func (e *providerUnavailableError) Unwrap() error { return e.err }
+
+func (e *providerUnavailableError) ConditionReason() string {
+	return "ProviderUnavailable"
+}
+
+// finalization is one CommonSpec object's deletion.
+type finalization struct {
+	object client.Object
+	spec   *forgev1.CommonSpec
+	status *forgev1.CommonStatus
+	// isFoundWithoutID reports a remote object addressable without a
+	// recorded id (push mirrors, by destination URL).
+	isFoundWithoutID bool
+	removeRemote     func(*forgeapi.Client) error
+}
+
+// finalize runs a deletion. Orphan, or a Delete object with nothing
+// recorded, releases with no provider access.
+func (r *Reconciler) finalize(
+	ctx context.Context,
+	f finalization,
+) (ctrl.Result, error) {
+	if !contains(f.object.GetFinalizers(), finalizer) {
+		return ctrl.Result{}, nil
+	}
+
+	var err error
+
+	isDelete := f.spec.DeletionPolicy == forgev1.DeletionPolicyDelete
+	if isDelete && (f.status.RemoteID != "" || f.isFoundWithoutID) {
+		err = r.deleteWithProvider(ctx, f)
+	}
+
+	if err == nil {
+		f.object.SetFinalizers(remove(f.object.GetFinalizers(), finalizer))
+
+		return ctrl.Result{}, r.Update(ctx, f.object)
+	}
+
+	// A failed delete keeps the finalizer: report it and retry. An unusable
+	// provider is not transient, so it backs off.
+	setStatus(f.status, f.object.GetGeneration(), err)
+
+	updateErr := r.Status().Update(ctx, f.object)
+	if updateErr != nil && !apierrors.IsNotFound(updateErr) {
+		return ctrl.Result{}, updateErr
+	}
+
+	var unavailable *providerUnavailableError
+
+	if errors.As(err, &unavailable) {
+		return ctrl.Result{}, err
+	}
+
+	return ctrl.Result{RequeueAfter: time.Minute}, nil
+}
+
+func (r *Reconciler) deleteWithProvider(
+	ctx context.Context,
+	f finalization,
+) error {
+	namespace := providerNS(f.object.GetNamespace(), *f.spec)
+
+	api, err := r.providerClient(ctx, namespace, f.spec.ProviderRef)
+	if err != nil {
+		return &providerUnavailableError{err}
+	}
+
+	return f.removeRemote(api)
+}
+
 type ProviderReconciler struct{ Reconciler }
 
 func (r *ProviderReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
@@ -227,29 +310,32 @@ func (r *OrganizationReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	if err := r.Get(ctx, req.NamespacedName, &object); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
-	api, err := r.providerClient(ctx, providerNS(object.Namespace, object.Spec.CommonSpec), object.Spec.ProviderRef)
+
+	if !object.DeletionTimestamp.IsZero() {
+		removeRemote := func(api *forgeapi.Client) error {
+			path := "orgs/" + esc(object.Spec.Name)
+
+			err := api.Do(ctx, http.MethodDelete, path, nil, nil)
+			if isNotFound(err) {
+				return nil
+			}
+
+			return err
+		}
+
+		return r.finalize(ctx, finalization{
+			object: &object, spec: &object.Spec.CommonSpec,
+			status: &object.Status, removeRemote: removeRemote,
+		})
+	}
+
+	api, err := r.providerClient(
+		ctx,
+		providerNS(object.Namespace, object.Spec.CommonSpec),
+		object.Spec.ProviderRef,
+	)
 	if err == nil {
 		err = r.ensureUniqueOwner(ctx, &object)
-	}
-	if err == nil && !object.DeletionTimestamp.IsZero() {
-		if contains(object.Finalizers, finalizer) {
-			if object.Spec.DeletionPolicy == forgev1.DeletionPolicyDelete {
-				err = api.Do(ctx, http.MethodDelete, "orgs/"+esc(object.Spec.Name), nil, nil)
-				if isNotFound(err) {
-					err = nil
-				}
-			}
-			if err == nil {
-				object.Finalizers = remove(object.Finalizers, finalizer)
-				return ctrl.Result{}, r.Update(ctx, &object)
-			}
-		}
-
-		if err == nil {
-			return ctrl.Result{}, nil
-		}
-
-		// A failed remote delete keeps the finalizer: report it and retry.
 	}
 	if err == nil && object.Spec.DeletionPolicy == forgev1.DeletionPolicyDelete && !contains(object.Finalizers, finalizer) {
 		object.Finalizers = append(object.Finalizers, finalizer)
@@ -279,7 +365,8 @@ func (r *OrganizationReconciler) Reconcile(ctx context.Context, req ctrl.Request
 		} else if err == nil && len(payload) > 0 {
 			err = api.Do(ctx, http.MethodPatch, "orgs/"+object.Spec.Name, payload, nil)
 		}
-		if err == nil {
+		// Record the id as soon as the org exists: deletion is gated on it.
+		if remote.ID != 0 {
 			object.Status.RemoteID = fmt.Sprint(remote.ID)
 		}
 	}
@@ -303,29 +390,32 @@ func (r *RepositoryReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	if err := r.Get(ctx, req.NamespacedName, &object); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
-	api, err := r.providerClient(ctx, providerNS(object.Namespace, object.Spec.CommonSpec), object.Spec.ProviderRef)
+
+	if !object.DeletionTimestamp.IsZero() {
+		removeRemote := func(api *forgeapi.Client) error {
+			path := repoPath(object.Spec.Owner, object.Spec.Name)
+
+			err := api.Do(ctx, http.MethodDelete, path, nil, nil)
+			if isNotFound(err) {
+				return nil
+			}
+
+			return err
+		}
+
+		return r.finalize(ctx, finalization{
+			object: &object, spec: &object.Spec.CommonSpec,
+			status: &object.Status, removeRemote: removeRemote,
+		})
+	}
+
+	api, err := r.providerClient(
+		ctx,
+		providerNS(object.Namespace, object.Spec.CommonSpec),
+		object.Spec.ProviderRef,
+	)
 	if err == nil {
 		err = r.ensureUniqueOwner(ctx, &object)
-	}
-	if err == nil && !object.DeletionTimestamp.IsZero() {
-		if contains(object.Finalizers, finalizer) {
-			if object.Spec.DeletionPolicy == forgev1.DeletionPolicyDelete {
-				err = api.Do(ctx, http.MethodDelete, repoPath(object.Spec.Owner, object.Spec.Name), nil, nil)
-				if isNotFound(err) {
-					err = nil
-				}
-			}
-			if err == nil {
-				object.Finalizers = remove(object.Finalizers, finalizer)
-				return ctrl.Result{}, r.Update(ctx, &object)
-			}
-		}
-
-		if err == nil {
-			return ctrl.Result{}, nil
-		}
-
-		// A failed remote delete keeps the finalizer: report it and retry.
 	}
 	if err == nil && object.Spec.DeletionPolicy == forgev1.DeletionPolicyDelete && !contains(object.Finalizers, finalizer) {
 		object.Finalizers = append(object.Finalizers, finalizer)
@@ -374,6 +464,12 @@ func (r *RepositoryReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 				}
 			}
 		}
+		// Record the id as soon as the repository exists: deletion is gated on
+		// it, so a failed settings call below must not hide the repository.
+		if remote.ID != 0 {
+			object.Status.RemoteID = fmt.Sprint(remote.ID)
+		}
+
 		// Creation and adoption both need the declared settings. The create API
 		// does not expose every edit option, including manual merge detection.
 		if err == nil {
@@ -384,9 +480,6 @@ func (r *RepositoryReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		}
 		if err == nil && len(object.Spec.Topics) > 0 {
 			err = api.Do(ctx, http.MethodPut, path+"/topics", map[string]any{"topics": object.Spec.Topics}, nil)
-		}
-		if err == nil {
-			object.Status.RemoteID = fmt.Sprint(remote.ID)
 		}
 	}
 	setStatus(&object.Status, object.Generation, err)

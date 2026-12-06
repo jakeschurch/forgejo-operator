@@ -25,7 +25,7 @@
             pname = "forgejo-operator";
             version = "0.1.0";
             src = mkSrc pkgs.lib { };
-            vendorHash = "sha256-xr0iDFo2mxsZ4KPs/3qV6UP48PCGQ5JgD8uQXOPPSdk=";
+            vendorHash = "sha256-56+2fKxJ3qiJo5yecNZCxbn9AEbnZu63yelh9gyH31s=";
             subPackages = [ "cmd/manager" ];
             ldflags = [ "-s" "-w" ];
             env.CGO_ENABLED = "0";

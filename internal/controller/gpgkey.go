@@ -307,6 +307,32 @@ func (r *GPGKeyReconciler) authorizedGPGClient(ctx context.Context, key *forgev1
 	return api, nil
 }
 
+// lostGPGClaim reports whether key must yield the shared Secret to other. Proven
+// minting wins; otherwise the older CR (then lower name) wins, so exactly one proceeds.
+func (r *GPGKeyReconciler) lostGPGClaim(
+	ctx context.Context, key, other *forgev1.ForgejoGPGKey,
+) (bool, error) {
+	mine, err := r.cleanupGPGJournal(ctx, key)
+	if err != nil {
+		return false, err
+	}
+
+	theirs, err := r.cleanupGPGJournal(ctx, other)
+	if err != nil {
+		return false, err
+	}
+
+	if proven := len(mine.Minted) > 0; proven != (len(theirs.Minted) > 0) {
+		return !proven, nil
+	}
+
+	if !key.CreationTimestamp.Equal(&other.CreationTimestamp) {
+		return other.CreationTimestamp.Before(&key.CreationTimestamp), nil
+	}
+
+	return other.Name < key.Name, nil
+}
+
 func gpgOutputKeys(spec *forgev1.GPGSecretKeys) ([4]string, error) {
 	if spec == nil {
 		spec = &forgev1.GPGSecretKeys{}
@@ -344,7 +370,17 @@ func (r *GPGKeyReconciler) reconcileGPG(ctx context.Context, api *forgeapi.Clien
 		return err
 	}
 	for _, other := range owners.Items {
-		if other.Name != key.Name && other.Spec.SecretRef.Name == key.Spec.SecretRef.Name {
+		sameSecret := other.Spec.SecretRef.Name == key.Spec.SecretRef.Name
+		if other.Name == key.Name || !sameSecret {
+			continue
+		}
+
+		lost, err := r.lostGPGClaim(ctx, key, &other)
+		if err != nil {
+			return err
+		}
+
+		if lost {
 			return errors.New("Secret is already claimed by another ForgejoGPGKey")
 		}
 	}

@@ -17,6 +17,9 @@ import (
 // pages cannot spin the reconcile forever.
 const maxPrunePages = 100
 
+// ownersTeam is the organization's built-in administrators team.
+var ownersTeam = []string{"Owners"}
+
 type namedItem struct {
 	ID   int64  `json:"id"`
 	Name string `json:"name"`
@@ -118,7 +121,11 @@ func pruneMembershipTeams(
 	}
 
 	for _, team := range teams {
-		if declared(v.Spec.Teams, team.Name) {
+		// Owners is never pruned: it would demote an organization owner, and
+		// Forgejo refuses to remove the last one.
+		isKept := declared(v.Spec.Teams, team.Name) ||
+			declared(ownersTeam, team.Name)
+		if isKept {
 			continue
 		}
 

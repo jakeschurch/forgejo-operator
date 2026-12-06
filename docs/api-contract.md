@@ -6,7 +6,8 @@ key and declared fields are authoritative; unspecified remote fields and child
 objects are preserved. Collections are pruned only with `prune: true`: a
 `ForgejoTeam` then removes repositories missing from `spec.repositories` (unless
 `includesAllRepositories`), and a `ForgejoMembership` with at least one declared
-team removes the user from the organization's other teams. Names compare
+team removes the user from the organization's other teams, except `Owners`,
+which is never pruned (it would demote an organization owner). Names compare
 case-insensitively.
 
 `deletionPolicy` defaults to `Orphan`. `Delete` adds a finalizer and removes the

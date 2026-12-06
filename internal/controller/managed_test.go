@@ -1956,21 +1956,133 @@ func TestRobotAccessTokenRotationKeepsSecretWhenRevokeFails(t *testing.T) {
 	}
 }
 
-// Without an operator annotation nothing says this CR ever minted the token.
 func TestRobotAccessTokenFirstMintRevokesNothing(t *testing.T) {
-	for name, objects := range map[string][]client.Object{
-		"no secret":          robotObjects(),
-		"unannotated secret": robotObjects(&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "reader-token", Namespace: "argo"}}),
-	} {
-		t.Run(name, func(t *testing.T) {
-			object := robotToken("")
-			object.Spec.RotationNonce = "2"
-			r, api, requests := robotHarness(t, nil, objects...)
-			if _, err := r.reconcile(context.Background(), api, object); err != nil {
-				t.Fatal(err)
-			}
-			requireRequests(t, requests, robotMint)
-		})
+	object := robotToken("")
+	object.Spec.RotationNonce = "2"
+
+	r, api, requests := robotHarness(t, nil, robotObjects()...)
+	if _, err := r.reconcile(context.Background(), api, object); err != nil {
+		t.Fatal(err)
+	}
+
+	requireRequests(t, requests, robotMint)
+}
+
+// A Secret without the operator's annotation belongs to someone else: it is
+// neither overwritten nor used to mint, whatever the nonce (the default "" too).
+func TestRobotAccessTokenRefusesUnannotatedSecret_K7(t *testing.T) {
+	for _, nonce := range []string{"", "2"} {
+		unrelated := &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      "reader-token",
+				Namespace: "argo",
+			},
+			Data: map[string][]byte{"token": []byte("app-credential")},
+		}
+		object := robotToken("")
+		object.Spec.RotationNonce = nonce
+
+		r, api, requests := robotHarness(t, nil, robotObjects(unrelated)...)
+		if _, err := r.reconcile(
+			context.Background(),
+			api,
+			object,
+		); err == nil {
+			t.Fatalf("nonce %q: unannotated Secret was not refused", nonce)
+		}
+
+		requireRequests(t, requests)
+		requireSecretData(
+			t,
+			r.Client,
+			"reader-token",
+			"token",
+			"app-credential",
+		)
+	}
+}
+
+func requireSecretData(
+	t *testing.T,
+	kube client.Client,
+	name, key, want string,
+) {
+	t.Helper()
+
+	var secret corev1.Secret
+
+	if err := kube.Get(
+		context.Background(),
+		client.ObjectKey{Namespace: "argo", Name: name},
+		&secret,
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	if string(secret.Data[key]) != want {
+		t.Fatalf("Secret %s was overwritten", name)
+	}
+}
+
+func TestGeneratedSecretRefusesUnannotatedSecret_K7(t *testing.T) {
+	for _, nonce := range []string{"", "2"} {
+		robot := &forgev1.ForgejoRobotAccount{
+			ObjectMeta: metav1.ObjectMeta{Name: "ci", Namespace: "argo"},
+			Spec: forgev1.RobotAccountSpec{
+				Username:           "ci",
+				PasswordSecretName: "app-db",
+				RotationNonce:      nonce,
+			},
+		}
+		unrelated := &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Name: "app-db", Namespace: "argo"},
+			Data:       map[string][]byte{"password": []byte("db-password")},
+		}
+		r, api, requests := robotHarness(t, nil, unrelated)
+		_, err := r.reconcile(context.Background(), api, robot)
+
+		var reasoned interface{ ConditionReason() string }
+
+		if !errors.As(err, &reasoned) ||
+			reasoned.ConditionReason() != "SecretNotOwned" {
+			t.Fatalf("nonce %q: err=%v", nonce, err)
+		}
+
+		requireRequests(t, requests)
+		requireSecretData(t, r.Client, "app-db", "password", "db-password")
+	}
+}
+
+func TestDeleteOwnedSecretSkipsUnannotatedSecret_K7(t *testing.T) {
+	unrelated := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: "app-db", Namespace: "argo"},
+	}
+	r, _, _ := robotHarness(t, nil, unrelated, robotSecret(""))
+
+	ctx := context.Background()
+	for _, name := range []string{"app-db", "reader-token", "absent"} {
+		if err := r.deleteOwnedSecret(ctx, "argo", name); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+
+	var secret corev1.Secret
+
+	if err := r.Get(
+		ctx,
+		client.ObjectKey{Namespace: "argo", Name: "app-db"},
+		&secret,
+	); err != nil {
+		t.Fatalf("unannotated Secret was deleted: %v", err)
+	}
+
+	err := r.Get(
+		ctx,
+		client.ObjectKey{Namespace: "argo", Name: "reader-token"},
+		&secret,
+	)
+	if !apierrors.IsNotFound(err) {
+		t.Fatalf("operator Secret survived: %v", err)
 	}
 }
 

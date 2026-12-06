@@ -210,6 +210,10 @@ func (r *managedReconciler) generatedSecret(ctx context.Context, object client.O
 	}
 	var current *corev1.Secret
 	if err == nil {
+		if !ownsSecret(&existing) {
+			return nil, &secretNotOwnedError{name: name}
+		}
+
 		current = &existing
 	}
 	owner := metav1.OwnerReference{
@@ -303,6 +307,10 @@ func (r *managedReconciler) reconcile(ctx context.Context, api *forgeapi.Client,
 		var existing corev1.Secret
 		err := r.Get(ctx, types.NamespacedName{Namespace: v.Namespace, Name: name}, &existing)
 		exists := err == nil
+		if exists && !ownsSecret(&existing) {
+			return "", &secretNotOwnedError{name: name}
+		}
+
 		if err == nil && existing.Annotations[credentials.RotationNonceAnnotation] == v.Spec.RotationNonce && len(existing.Data["token"]) > 0 {
 			return v.Spec.Username + "/" + v.Spec.Name, nil
 		}

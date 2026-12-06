@@ -25,6 +25,9 @@ win a claim. A `Delete` CR being deleted while a live peer still declares its re
 object (a peer with an unreadable provider counts if the natural key matches)
 releases its finalizer **without** deleting it, because the peer will adopt it. This makes a GitOps rename (new CR created, old one pruned) safe.
 Generated values are stable and rotate only when `rotationNonce` changes.
+Every generated Secret carries the `forgejo.jakeschurch.com/rotation-nonce`
+annotation, which marks it as the operator's: an existing Secret of the same name
+without it is never overwritten (the CR reports `SecretNotOwned`) and never deleted.
 
 `ForgejoProvider.spec.requestTimeout` is a Go duration the apiserver validates
 (at most `5m`; unset or `0s` means 15s).

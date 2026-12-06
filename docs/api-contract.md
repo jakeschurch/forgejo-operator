@@ -372,6 +372,15 @@ that token is removed in Forgejo. Removing a username from the allowlist degrade
 the CR but neither revokes the token nor deletes its Secret. An existing Secret
 without the operator's rotation annotation is refused rather than overwritten.
 
+## Robot accounts
+
+`ForgejoRobotAccount` creates the user with the password in its generated Secret.
+Whenever that Secret is regenerated (a `rotationNonce` change, or the Secret was
+deleted) the new password is pushed with `PATCH admin/users/{username}`; the
+Secret's `forgejo.jakeschurch.com/password-applied` annotation records the
+password Forgejo holds, so an applied password costs no request. A site
+administrator's password is never changed.
+
 ## Access tokens for robots
 
 The same endpoints authenticate as the robot, with the password Secret of the

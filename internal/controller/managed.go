@@ -290,22 +290,8 @@ func (r *managedReconciler) reconcile(ctx context.Context, api *forgeapi.Client,
 		}
 		return v.Spec.Organization + "/" + v.Spec.Username, nil
 	case *forgev1.ForgejoRobotAccount:
-		name := v.Spec.PasswordSecretName
-		if name == "" {
-			name = v.Name + "-password"
-		}
-		secret, err := r.generatedSecret(ctx, v, name, "password", v.Spec.RotationNonce)
-		if err != nil {
-			return "", err
-		}
-		var remote struct {
-			ID int64 `json:"id"`
-		}
-		err = api.Do(ctx, http.MethodGet, "users/"+esc(v.Spec.Username), nil, &remote)
-		if isNotFound(err) {
-			err = api.Do(ctx, http.MethodPost, "admin/users", map[string]any{"username": v.Spec.Username, "email": v.Spec.Email, "password": string(secret.Data["password"]), "must_change_password": false, "admin": false}, &remote)
-		}
-		return strconv.FormatInt(remote.ID, 10), err
+		return r.reconcileRobotAccount(ctx, api, v)
+
 	case *forgev1.ForgejoAccessToken:
 		if v.Spec.AccountType == forgev1.AccessTokenAccountHuman {
 			return r.reconcileHumanAccessToken(ctx, api, v)

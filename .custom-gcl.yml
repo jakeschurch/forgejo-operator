@@ -1,0 +1,7 @@
+version: v2.15.0
+name: golangci-lint-custom
+destination: ./bin
+plugins:
+  - module: github.com/yowainwright/go-lint-legibility
+    import: github.com/yowainwright/go-lint-legibility/plugin
+    version: v0.4.4

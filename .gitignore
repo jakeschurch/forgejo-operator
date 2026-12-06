@@ -3,3 +3,6 @@
 .dolt/
 *.db
 .beads-credential-key
+
+# Custom golangci-lint binary built by `golangci-lint custom`
+/bin/

@@ -1,4 +1,4 @@
-.PHONY: generate test verify integration
+.PHONY: generate test verify integration lint lint-bin
 generate:
 	controller-gen object:headerFile=/dev/null paths=./api/...
 	controller-gen crd paths=./api/... output:crd:artifacts:config=config/crd/bases
@@ -17,3 +17,14 @@ verify: generate test
 # nixpkgs carries 15.0.5: nix build --inputs-from . nixpkgs#forgejo-lts
 integration:
 	go test ./internal/controller/ -run TestIntegration -count=1 -v
+
+# Lint gate: only code changed since the default branch must be clean
+# (.golangci.yml). Old findings are fixed when their lines are touched.
+LINT_BASE ?= origin/main
+bin/golangci-lint-custom: .custom-gcl.yml .golangci.yml
+	CGO_ENABLED=0 golangci-lint custom
+
+lint-bin: bin/golangci-lint-custom
+
+lint: bin/golangci-lint-custom
+	CGO_ENABLED=0 ./bin/golangci-lint-custom run --new-from-rev=$(LINT_BASE) ./...

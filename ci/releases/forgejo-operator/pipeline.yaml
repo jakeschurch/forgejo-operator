@@ -91,6 +91,22 @@ spec:
       - mise.toml
       - go.work
       - go.work.sum
+  - name: go:lint
+    kind: static
+    required: true
+    template: generate-drift
+    params:
+      command: '{ git rev-parse -q --verify origin/main >/dev/null || git fetch --no-tags --depth=500 origin main:refs/remotes/origin/main; } && CGO_ENABLED=0 go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0 custom && CGO_ENABLED=0 ./bin/golangci-lint-custom run --new-from-rev=origin/main ./...'
+    inputs:
+      paths:
+      - '**/*.go'
+      - .golangci.yml
+      - .custom-gcl.yml
+      - '**/.gitignore'
+      - Makefile
+      - go.mod
+      - go.sum
+      - ci/margo/**
   - name: helm:chart
     kind: static
     required: true
@@ -145,12 +161,14 @@ spec:
       - go.work.sum
   stages:
     onPullRequest:
+    - go:lint
     - generate:drift
     - helm:chart
     beforeMerge:
     - inputs:go-report
     - select-go
     - go:test
+    - go:lint
     - generate:drift
     - helm:chart
     - nix:build

@@ -1,0 +1,131 @@
+version: "2"
+formatters:
+  enable: [gci, gofumpt, golines]
+  settings:
+    gci:
+      sections:
+        - standard
+        - default
+    golines:
+      max-len: 80
+  exclusions:
+    generated: strict
+run:
+  timeout: 3m
+linters:
+  default: standard
+  enable:
+    - legibility
+    - exhaustive
+    - funlen
+    - wsl_v5
+    - nestif
+    - gocyclo
+    - interfacebloat
+    - revive
+    - gocritic
+    - unparam
+    - unconvert
+    - dupl
+    - nolintlint
+  settings:
+    custom:
+      legibility:
+        type: module
+        description: Go readability conventions.
+        original-url: https://github.com/yowainwright/go-lint-legibility
+        settings:
+          max-expression-operators: 4
+          max-control-flow-depth: 3
+          max-function-params: 5
+          enabled-rules:
+            - max-expression-operators
+            - max-control-flow-depth
+            - no-quadratic-patterns
+            - no-redundant-boolean-logic
+            - prefer-positive-condition-names
+            - prefer-object-lookup
+            - prefer-switch-over-long-if-chain
+            - no-bool-literal-args
+            - no-complex-if-init
+            - no-automated-comment-attribution
+            - prefer-line-comments
+            - no-getter-prefix
+            - no-underscore-names
+            - prefer-initialism-casing
+            - no-package-name-stutter
+            - no-generic-package-names
+            - prefer-range-loop
+            - no-redundant-break
+            - prefer-lowercase-error-strings
+            - max-function-params
+            - prefer-boolean-prefixes
+    wsl_v5:
+      case-max-lines: 1
+      enable:
+        - after-block
+        - after-decl
+        - after-defer
+        - after-expr
+        - after-go
+        - assign-expr
+    gocritic:
+      enabled-checks:
+        - boolExprSimplify
+        - nestingReduce
+    interfacebloat:
+      max: 5
+    gocyclo:
+      min-complexity: 15
+    nestif:
+      min-complexity: 8
+    revive:
+      rules:
+        - name: early-return
+        - name: error-return
+        - name: error-strings
+        - name: error-naming
+        - name: errorf
+        - name: unhandled-error
+        - name: context-as-argument
+          arguments:
+            - allow-types-before: "*testing.T"
+        - name: context-keys-type
+        - name: superfluous-else
+        - name: if-return
+        - name: unnecessary-stmt
+        - name: unnecessary-format
+        - name: identical-branches
+        - name: unconditional-recursion
+        - name: unreachable-code
+        - name: modifies-value-receiver
+        - name: var-naming
+        - name: receiver-naming
+        - name: redefines-builtin-id
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+    funlen:
+      lines: 90
+      statements: -1
+  exclusions:
+    generated: strict
+    rules:
+      # A required nested traversal does not exempt its body from other rules.
+      - linters: [legibility]
+        text: 'LEG005 '
+        source: '// Nested traversal:'
+      # These external APIs define their boolean arguments.
+      - linters: [legibility]
+        text: 'LEG035 '
+        source: '(ptr\.To|flag\.BoolVar|slackapi\.(MsgOptionText|SectionBlockOptionExpand))\('
+      # Serialized API field names are compatibility contracts.
+      - linters: [legibility]
+        text: 'LEG053 '
+        source: 'json:"'
+      # Keep table-driven tests together and allow similar test cases.
+      - path: _test\.go
+        linters: [funlen, dupl, gocyclo]
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0

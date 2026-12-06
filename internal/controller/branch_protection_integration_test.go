@@ -12,6 +12,8 @@ import (
 
 	forgev1 "github.com/jakeschurch/forgejo-operator/api/v1alpha1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 func TestIntegrationBranchProtectionEnforcesChecksAndAllowsQueuePush(t *testing.T) {
@@ -179,8 +181,10 @@ func TestIntegrationBranchProtectionPushAllowlist(t *testing.T) {
 	}
 }
 
-// Forgejo's PATCH keeps omitted fields: clearing the allowlist in the spec must
-// send it disabled, or the old allowlist stays in force.
+// Forgejo's PATCH keeps omitted fields: an explicit empty allowlist must send
+// it disabled, or the old allowlist stays in force; an undeclared one (field
+// absent) must leave it alone. Runs through Reconcile, so the explicit [] also
+// survives the operator's finalizer Update.
 func TestIntegrationBranchProtectionClearedPushAllowlist_K31(t *testing.T) {
 	f := startForgejo(t)
 	harness := newOperatorHarness(t, f)
@@ -211,13 +215,23 @@ func TestIntegrationBranchProtectionClearedPushAllowlist_K31(t *testing.T) {
 			Name: name, Namespace: integrationNamespace,
 		},
 		Spec: forgev1.BranchProtectionSpec{
-			CommonSpec: forgev1.CommonSpec{ProviderRef: "default"},
-			Owner:      integrationAdmin, Repository: name, Branch: "main",
+			CommonSpec: forgev1.CommonSpec{
+				ProviderRef:    "default",
+				DeletionPolicy: forgev1.DeletionPolicyDelete,
+			},
+			Owner: integrationAdmin, Repository: name, Branch: "main",
 			EnablePush: true, PushAllowlistUsers: []string{bot},
 		},
 	}
+	if err := harness.kube.Create(ctx, object); err != nil {
+		t.Fatal(err)
+	}
+
 	reconciler := &managedReconciler{
 		Reconciler: Reconciler{Client: harness.kube},
+		newObject: func() client.Object {
+			return &forgev1.ForgejoBranchProtection{}
+		},
 	}
 
 	var protection struct {
@@ -225,21 +239,38 @@ func TestIntegrationBranchProtectionClearedPushAllowlist_K31(t *testing.T) {
 		Usernames           []string `json:"push_whitelist_usernames"`
 	}
 
-	for _, users := range [][]string{{bot}, nil} {
-		object.Spec.PushAllowlistUsers = users
-		if _, err := reconciler.reconcile(ctx, api, object); err != nil {
+	// {bot} declares it; nil (absent) keeps it; [] clears it.
+	steps := []struct {
+		users  []string
+		remote int
+	}{{[]string{bot}, 1}, {nil, 1}, {[]string{}, 0}}
+	for _, step := range steps {
+		err := harness.kube.Get(ctx, client.ObjectKeyFromObject(object), object)
+		if err != nil {
 			t.Fatal(err)
 		}
 
-		err := api.Do(ctx, http.MethodGet, path+"/branch_protections/main",
+		object.Spec.PushAllowlistUsers = step.users
+		if err := harness.kube.Update(ctx, object); err != nil {
+			t.Fatal(err)
+		}
+
+		_, err = reconciler.Reconcile(ctx, ctrl.Request{
+			NamespacedName: client.ObjectKeyFromObject(object),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		err = api.Do(ctx, http.MethodGet, path+"/branch_protections/main",
 			nil, &protection)
 		if err != nil {
 			t.Fatal(err)
 		}
 
-		if protection.EnablePushWhitelist != (len(users) > 0) ||
-			len(protection.Usernames) != len(users) {
-			t.Fatalf("declared %v, Forgejo has %+v", users, protection)
+		if protection.EnablePushWhitelist != (step.remote > 0) ||
+			len(protection.Usernames) != step.remote {
+			t.Fatalf("declared %#v, Forgejo has %+v", step.users, protection)
 		}
 	}
 }

@@ -2291,11 +2291,12 @@ func TestBranchProtectionSendsPushAllowlist(t *testing.T) {
 	}
 }
 
-// Removing the last allowlisted user must switch the remote allowlist off:
-// Forgejo's PATCH keeps omitted fields, so omitting them left it in force.
+// An explicit empty allowlist must switch the remote allowlist off: Forgejo's
+// PATCH keeps omitted fields, so omitting them left it in force.
 func TestBranchProtectionClearsEmptyPushAllowlist_K31(t *testing.T) {
 	sent := branchProtectionPayload(t, forgev1.BranchProtectionSpec{
 		Owner: "jake", Repository: "margo", Branch: "main", EnablePush: true,
+		PushAllowlistUsers: []string{},
 	})
 
 	want := map[string]any{
@@ -2307,5 +2308,78 @@ func TestBranchProtectionClearsEmptyPushAllowlist_K31(t *testing.T) {
 		if fmt.Sprint(sent[key]) != fmt.Sprint(value) {
 			t.Fatalf("empty allowlist not sent as disabled: %#v", sent)
 		}
+	}
+}
+
+// A spec that does not declare the allowlist leaves Forgejo's (possibly
+// hand-set) allowlist alone instead of switching it off.
+func TestBranchProtectionAbsentPushAllowlistLeavesRemote_K31(t *testing.T) {
+	sent := branchProtectionPayload(t, forgev1.BranchProtectionSpec{
+		Owner: "jake", Repository: "margo", Branch: "main", EnablePush: true,
+	})
+
+	for _, key := range []string{
+		"enable_push_whitelist",
+		"push_whitelist_usernames",
+		"push_whitelist_deploy_keys",
+	} {
+		if _, ok := sent[key]; ok {
+			t.Fatalf("undeclared allowlist sent %s: %#v", key, sent)
+		}
+	}
+}
+
+// An explicit [] must survive the operator's own finalizer Update and the
+// client round trip, or it silently turns into "not declared".
+func TestBranchProtectionEmptyPushAllowlistSurvivesUpdate_K31(t *testing.T) {
+	object := &forgev1.ForgejoBranchProtection{
+		ObjectMeta: metav1.ObjectMeta{Name: "x", Namespace: "forgejo"},
+		Spec: forgev1.BranchProtectionSpec{
+			CommonSpec: forgev1.CommonSpec{
+				ProviderRef:    "code",
+				DeletionPolicy: forgev1.DeletionPolicyDelete,
+			},
+			Owner: "jake", Repository: "margo", Branch: "main",
+			EnablePush: true, PushAllowlistUsers: []string{},
+		},
+	}
+	kube := lifecycleKube(append(
+		lifecycleProvider("forgejo", "http://forgejo.invalid"),
+		object,
+	)...)
+
+	var sent map[string]any
+
+	transport := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if r.Method == http.MethodGet {
+			return response(http.StatusNotFound, `{}`), nil
+		}
+
+		if err := json.NewDecoder(r.Body).Decode(&sent); err != nil {
+			return nil, err
+		}
+
+		return response(http.StatusCreated, `{}`), nil
+	})
+	r := &managedReconciler{
+		Reconciler: Reconciler{Client: kube, Transport: transport},
+		newObject: func() client.Object {
+			return &forgev1.ForgejoBranchProtection{}
+		},
+	}
+
+	_, err := r.Reconcile(context.Background(), lifecycleRequest)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	isEnabled, isSent := sent["enable_push_whitelist"].(bool)
+	if !isSent || isEnabled {
+		t.Fatalf("explicit [] did not clear the allowlist: %#v", sent)
+	}
+
+	stored := storedObject(t, kube, object).(*forgev1.ForgejoBranchProtection)
+	if stored.Spec.PushAllowlistUsers == nil {
+		t.Fatal("explicit [] was dropped on the finalizer Update")
 	}
 }

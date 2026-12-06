@@ -456,3 +456,34 @@ func TestCRDAccessTokenScopesSecretNameImmutableEnvtest_K27(t *testing.T) {
 		),
 	)
 }
+
+// A typed client sends an undeclared pushAllowlistUsers as null (the field
+// has no omitempty): the apiserver must accept and drop it, and must keep
+// an explicit [] that clears the allowlist.
+func TestCRDPushAllowlistNullVersusEmptyEnvtest_K31(t *testing.T) {
+	kube := startSchemaEnv(t)
+	base := mergeSpec(
+		commonKinds()["ForgejoBranchProtection"],
+		map[string]any{"providerRef": "p"},
+	)
+
+	for name, value := range map[string]any{"null": nil, "empty": []any{}} {
+		u := schemaObject(
+			"ForgejoBranchProtection",
+			name,
+			mergeSpec(base, map[string]any{"pushAllowlistUsers": value}),
+		)
+		if err := kube.Create(context.Background(), u); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+
+		stored, isFound, _ := unstructured.NestedFieldNoCopy(
+			u.Object, "spec", "pushAllowlistUsers",
+		)
+
+		isDeclared := value != nil
+		if isDeclared != isFound || isDeclared && stored == nil {
+			t.Errorf("%s: stored=%#v found=%v", name, stored, isFound)
+		}
+	}
+}

@@ -241,6 +241,24 @@ func (r *managedReconciler) generatedSecret(ctx context.Context, object client.O
 	return secret, err
 }
 
+// addPushAllowlist sends the push allowlist only when the spec declares it:
+// Forgejo's PATCH keeps omitted fields, so an undeclared allowlist (field
+// absent, no deploy keys) leaves a hand-set one alone, and an explicit [] is
+// sent as disabled to clear it. The field names are Forgejo's API.
+func addPushAllowlist(
+	payload map[string]any,
+	spec *forgev1.BranchProtectionSpec,
+) {
+	users, deployKeys := spec.PushAllowlistUsers, spec.PushAllowlistDeployKeys
+	if users == nil && !deployKeys {
+		return
+	}
+
+	payload["enable_push_whitelist"] = len(users) > 0 || deployKeys
+	payload["push_whitelist_usernames"] = append([]string{}, users...)
+	payload["push_whitelist_deploy_keys"] = deployKeys
+}
+
 func (r *managedReconciler) reconcile(ctx context.Context, api *forgeapi.Client, object client.Object) (string, error) {
 	switch v := object.(type) {
 	case *forgev1.ForgejoTeam:
@@ -445,14 +463,8 @@ func (r *managedReconciler) reconcile(ctx context.Context, api *forgeapi.Client,
 	case *forgev1.ForgejoBranchProtection:
 		path := repoPath(v.Spec.Owner, v.Spec.Repository) + "/branch_protections/" + esc(v.Spec.Branch)
 		payload := map[string]any{"branch_name": v.Spec.Branch, "required_approvals": v.Spec.RequiredApprovals, "status_check_contexts": append([]string{}, v.Spec.RequiredStatusContexts...), "enable_status_check": len(v.Spec.RequiredStatusContexts) > 0, "enable_push": v.Spec.EnablePush, "enable_merge_whitelist": v.Spec.EnableMerge}
-		// Always sent: Forgejo's PATCH keeps omitted fields, so an allowlist
-		// removed from the spec would otherwise stay in force. The field names
-		// are Forgejo's API; the allowlist is enable_push_whitelist and friends.
-		users := append([]string{}, v.Spec.PushAllowlistUsers...)
-		deployKeys := v.Spec.PushAllowlistDeployKeys
-		payload["enable_push_whitelist"] = len(users) > 0 || deployKeys
-		payload["push_whitelist_usernames"] = users
-		payload["push_whitelist_deploy_keys"] = deployKeys
+		addPushAllowlist(payload, &v.Spec)
+
 		var remote map[string]any
 		err := api.Do(ctx, http.MethodGet, path, nil, &remote)
 		if isNotFound(err) {

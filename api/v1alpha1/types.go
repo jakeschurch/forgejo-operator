@@ -334,9 +334,11 @@ type BranchProtectionSpec struct {
 	EnablePush             bool     `json:"enablePush,omitempty"`
 	EnableMerge            bool     `json:"enableMerge,omitempty"`
 	// PushAllowlistUsers, with enablePush, limits direct pushes to these users;
-	// everyone else lands through a pull request. Empty leaves push open to all
-	// writers.
-	PushAllowlistUsers []string `json:"pushAllowlistUsers,omitempty"`
+	// everyone else lands through a pull request. An explicit empty list
+	// switches the allowlist off; leaving the field out (with
+	// pushAllowlistDeployKeys unset) leaves Forgejo's allowlist untouched.
+	// +optional
+	PushAllowlistUsers []string `json:"pushAllowlistUsers"` // no omitempty: keep an explicit []
 	// PushAllowlistDeployKeys, with an allowlist, also lets the repository's
 	// write deploy keys push. Forgejo has no per-key list: it is all or none.
 	PushAllowlistDeployKeys bool `json:"pushAllowlistDeployKeys,omitempty"`

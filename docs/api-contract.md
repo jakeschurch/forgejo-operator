@@ -455,9 +455,13 @@ let it go.
 
 ## Branch protections
 
-`pushAllowlistUsers` and `pushAllowlistDeployKeys` are authoritative: an empty
-allowlist is sent as `enable_push_whitelist: false` with no users, so removing the
-last entry switches a previously declared (or hand-set) allowlist off.
+The push allowlist is managed only when the spec declares it. With
+`pushAllowlistUsers` absent and `pushAllowlistDeployKeys` unset, the allowlist
+fields are not sent and an allowlist set by hand in Forgejo stays as it is.
+Otherwise `pushAllowlistUsers` and `pushAllowlistDeployKeys` are authoritative:
+an explicit `pushAllowlistUsers: []` is sent as `enable_push_whitelist: false`
+with no users and switches a previously declared (or hand-set) allowlist off.
+Removing the field instead of setting `[]` leaves the last allowlist in force.
 
 ## Push mirrors
 

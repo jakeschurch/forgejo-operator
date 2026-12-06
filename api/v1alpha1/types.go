@@ -259,6 +259,7 @@ type CollaboratorSpec struct {
 
 // +kubebuilder:validation:XValidation:rule="self.providerRef == oldSelf.providerRef && self.owner == oldSelf.owner && self.repository == oldSelf.repository && self.title == oldSelf.title",message="remote identity fields are immutable"
 // +kubebuilder:validation:XValidation:rule="has(self.providerNamespace) == has(oldSelf.providerNamespace) && (!has(self.providerNamespace) || self.providerNamespace == oldSelf.providerNamespace)",message="providerNamespace is immutable"
+// +kubebuilder:validation:XValidation:rule="self.publicKeySecretRef == oldSelf.publicKeySecretRef",message="publicKeySecretRef is immutable; use a new resource to replace the key"
 type DeployKeySpec struct {
 	CommonSpec         `json:",inline"`
 	Owner              string                   `json:"owner"`

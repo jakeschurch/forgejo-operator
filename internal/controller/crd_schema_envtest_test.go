@@ -339,3 +339,31 @@ func TestCRDVisibilityEnumEnvtest_K16(t *testing.T) {
 		}
 	}
 }
+
+func TestCRDDeployKeySourceImmutableEnvtest_K25(t *testing.T) {
+	kube := startSchemaEnv(t)
+	spec := mergeSpec(
+		commonKinds()["ForgejoDeployKey"],
+		map[string]any{"providerRef": "p"},
+	)
+	u := schemaObject("ForgejoDeployKey", "dk", spec)
+
+	if err := kube.Create(context.Background(), u); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := updateSpec(
+		kube,
+		u,
+		func(s map[string]any) { s["readOnly"] = true },
+	); err != nil {
+		t.Errorf("unrelated edit rejected: %v", err)
+	}
+
+	wantInvalid(t, "secret name", updateSpec(kube, u, func(s map[string]any) {
+		s["publicKeySecretRef"] = map[string]any{"name": "other", "key": "k"}
+	}))
+	wantInvalid(t, "secret key", updateSpec(kube, u, func(s map[string]any) {
+		s["publicKeySecretRef"] = map[string]any{"name": "s", "key": "other"}
+	}))
+}

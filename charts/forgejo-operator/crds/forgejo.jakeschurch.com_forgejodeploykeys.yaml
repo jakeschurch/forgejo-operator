@@ -99,6 +99,9 @@ spec:
             - message: providerNamespace is immutable
               rule: has(self.providerNamespace) == has(oldSelf.providerNamespace)
                 && (!has(self.providerNamespace) || self.providerNamespace == oldSelf.providerNamespace)
+            - message: publicKeySecretRef is immutable; use a new resource to replace
+                the key
+              rule: self.publicKeySecretRef == oldSelf.publicKeySecretRef
           status:
             properties:
               conditions:

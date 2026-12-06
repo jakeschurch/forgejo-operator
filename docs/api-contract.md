@@ -328,6 +328,16 @@ trade-off is that the pod can reach any public host on those ports; in-cluster
 egress stays closed. Add your pod and service CIDRs to `except` when they are not
 RFC1918. Disable the value and allow specific destinations yourself to lock down.
 
+## Deploy keys
+
+A `ForgejoDeployKey` is identified by `owner`, `repository` and `title`, and its
+`publicKeySecretRef` (which Secret and key hold the public key) is immutable. The
+operator refuses to swap the key behind an existing title ("adopted deploy key
+differs"), so a replacement key needs a new `ForgejoDeployKey` (new title and Secret
+reference); delete the old resource to de-authorize the old key. The reference is
+frozen, but the schema cannot see the Secret's contents: rewriting the public key
+inside the same Secret is still refused by the controller, not by the apiserver.
+
 ## Repository merge detection
 
 `ForgejoRepository.spec.website` sets the homepage link in the repository header.

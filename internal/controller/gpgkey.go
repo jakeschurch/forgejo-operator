@@ -167,8 +167,22 @@ func (r *GPGKeyReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 			return ctrl.Result{}, err
 		}
 	}
-	gpgCondition(&key, "EmailVerified", metav1.ConditionUnknown, "NotChecked", "activated account email has not been checked")
-	gpgCondition(&key, "KeyRegistered", metav1.ConditionUnknown, "NotChecked", "key registration has not been checked")
+	// Conditions record the last observation: seed Unknown only when absent, so
+	// transition times do not churn and an early error keeps the prior value.
+	if meta.FindStatusCondition(key.Status.Conditions, "EmailVerified") == nil {
+		gpgCondition(
+			&key, "EmailVerified", metav1.ConditionUnknown,
+			"NotChecked", "activated account email has not been checked",
+		)
+	}
+
+	if meta.FindStatusCondition(key.Status.Conditions, "KeyRegistered") == nil {
+		gpgCondition(
+			&key, "KeyRegistered", metav1.ConditionUnknown,
+			"NotChecked", "key registration has not been checked",
+		)
+	}
+
 	var err error
 	if !key.DeletionTimestamp.IsZero() {
 		if key.Spec.DeletionPolicy == forgev1.DeletionPolicyDelete {

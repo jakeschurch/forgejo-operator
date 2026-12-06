@@ -941,3 +941,74 @@ func TestGPGUnprovenClaimantsTieBreakDeterministically_K33(t *testing.T) {
 		t.Fatal("loser displaced the proven winner")
 	}
 }
+
+// pinGPGConditions backdates the transition time of the observed conditions.
+func (f *gpgFixture) pinGPGConditions(pinned metav1.Time) {
+	f.t.Helper()
+
+	var key forgev1.ForgejoGPGKey
+
+	if err := f.r.Get(context.Background(), f.key, &key); err != nil {
+		f.t.Fatal(err)
+	}
+
+	for i := range key.Status.Conditions {
+		c := &key.Status.Conditions[i]
+		if c.Type == "EmailVerified" || c.Type == "KeyRegistered" {
+			c.LastTransitionTime = pinned
+		}
+	}
+
+	if err := f.r.Status().Update(context.Background(), &key); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// failAdminLookup makes the site-admin check fail, before any condition is re-evaluated.
+func (f *gpgFixture) failAdminLookup() http.RoundTripper {
+	return roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path == "/api/v1/users/renovate" {
+			return response(500, `{"message":"boom"}`), nil
+		}
+
+		return f.serve(r)
+	})
+}
+
+func requireGPGObservationKept(
+	t *testing.T, key *forgev1.ForgejoGPGKey, pinned metav1.Time,
+) {
+	t.Helper()
+
+	for _, name := range []string{"EmailVerified", "KeyRegistered"} {
+		c := meta.FindStatusCondition(key.Status.Conditions, name)
+		if c == nil || c.Status != metav1.ConditionTrue {
+			t.Fatalf("%s lost its observation: %+v", name, c)
+		}
+
+		if !c.LastTransitionTime.Equal(&pinned) {
+			t.Fatalf("%s churned: %v", name, c.LastTransitionTime)
+		}
+	}
+}
+
+func TestGPGConditionsKeepObservationAcrossPasses_K32(t *testing.T) {
+	f := newGPGFixture(t)
+	f.reconcile()
+
+	// A pass that reset the conditions to Unknown and back to True would
+	// stamp the current time over this pinned one.
+	pinned := metav1.NewTime(f.now.Add(-24 * time.Hour))
+	f.pinGPGConditions(pinned)
+	requireGPGObservationKept(t, f.reconcile(), pinned)
+
+	// A provider blip before any step re-evaluates the conditions keeps them.
+	f.r.Transport = f.failAdminLookup()
+
+	got := f.reconcile()
+	if gpgReady(got) {
+		t.Fatal("expected the provider error to fail the pass")
+	}
+
+	requireGPGObservationKept(t, got, pinned)
+}

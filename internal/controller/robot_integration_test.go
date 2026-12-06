@@ -240,6 +240,13 @@ func TestIntegrationRobotAdoptionAndDeletion_K12(t *testing.T) {
 		h := newOperatorHarness(t, f)
 		f.createUser(t, "alice")
 		h.createRobot("alice", forgev1.DeletionPolicyDelete)
+
+		err := f.client(t, "").DoBasic(ctx, http.MethodGet, "user", "alice",
+			integrationPassword, nil, nil)
+		if err != nil {
+			t.Fatalf("adopted user's password changed: %v", err)
+		}
+
 		h.deleteRobot("alice")
 
 		if !f.userExists(t, "alice") {

@@ -403,6 +403,16 @@ password Forgejo holds, so an applied password costs no request. A site
 administrator's password is never changed: a site administrator is never adopted
 (`Ready=False`, reason `AdoptionRefused`).
 
+An existing non-administrator user is adopted read-only: its password is pushed
+only when the operator created the user (`status.createdUser`), or when the CR
+carries the annotation `forgejo.jakeschurch.com/manage-password: "true"`. That
+annotation is credential policy: it lets the operator reset that Forgejo user's
+password to the Secret's value. Robots created before provenance was recorded
+need it to get rotation sync. Anyone who can write a `ForgejoRobotAccount` can
+also set it, so RBAC on who may write robot CRs is what keeps a tenant off
+another user's account. Without it, an adopted user's Secret password is never
+sent and may not authenticate.
+
 An existing non-administrator user is adopted, but only a user the operator
 created (`status.createdUser`) is deleted under `deletionPolicy: Delete`. Deleting
 the CR of an adopted user, or of a robot created before provenance was recorded,

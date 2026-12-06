@@ -76,6 +76,32 @@ class RolloutContractTest(unittest.TestCase):
         state_crd = yaml.safe_load((CHART / "crds/forgejo.jakeschurch.com_forgejogpgkeystates.yaml").read_text())
         self.assertEqual(state_crd["spec"]["scope"], "Cluster")
 
+    def render(self, *args):
+        output = subprocess.check_output(["helm", "template", "test", str(CHART), *args], text=True)
+        return [doc for doc in yaml.safe_load_all(output) if doc]
+
+    def test_secure_metrics_rbac_and_servicemonitor_K20(self):
+        for secure in ("true", "false"):
+            with self.subTest(secure=secure):
+                documents = self.render("--set", f"metrics.secure={secure}",
+                                        "--set", "serviceMonitor.enabled=true")
+                role = next(d for d in documents if d["kind"] == "ClusterRole"
+                            and d["metadata"]["name"] == "forgejo-operator")
+                granted = {(group, resource) for rule in role["rules"] if "create" in rule["verbs"]
+                           for group in rule["apiGroups"] for resource in rule["resources"]}
+                for want in (("authentication.k8s.io", "tokenreviews"),
+                             ("authorization.k8s.io", "subjectaccessreviews")):
+                    self.assertEqual(want in granted, secure == "true", want)
+                endpoint = next(d for d in documents if d["kind"] == "ServiceMonitor")["spec"]["endpoints"][0]
+                if secure == "true":
+                    self.assertEqual(endpoint["scheme"], "https")
+                    self.assertEqual(endpoint["bearerTokenFile"],
+                                     "/var/run/secrets/kubernetes.io/serviceaccount/token")
+                    self.assertEqual(endpoint["tlsConfig"], {"insecureSkipVerify": True})
+                else:
+                    self.assertEqual(endpoint["scheme"], "http")
+                    self.assertNotIn("bearerTokenFile", endpoint)
+
 
 if __name__ == "__main__":
     unittest.main()

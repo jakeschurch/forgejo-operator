@@ -277,6 +277,11 @@ func (r *managedReconciler) reconcile(ctx context.Context, api *forgeapi.Client,
 				return strconv.FormatInt(id, 10), err
 			}
 		}
+
+		if err := pruneTeamRepos(ctx, api, v, id); err != nil {
+			return "", err
+		}
+
 		return strconv.FormatInt(id, 10), nil
 	case *forgev1.ForgejoMembership:
 		if len(v.Spec.Teams) == 0 {
@@ -293,7 +298,13 @@ func (r *managedReconciler) reconcile(ctx context.Context, api *forgeapi.Client,
 				return "", err
 			}
 		}
+
+		if err := pruneMembershipTeams(ctx, api, v); err != nil {
+			return "", err
+		}
+
 		return v.Spec.Organization + "/" + v.Spec.Username, nil
+
 	case *forgev1.ForgejoRobotAccount:
 		return r.reconcileRobotAccount(ctx, api, v)
 

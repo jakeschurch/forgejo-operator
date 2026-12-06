@@ -33,7 +33,8 @@ type Reconciler struct {
 // ensureUniqueOwner fences the remote object to one CR cluster-wide. The
 // oldest live claim (creationTimestamp, then namespace and name) wins; newer
 // claims wait. Only the winner reconciles, so only it records a remote ID.
-// A peer whose provider cannot be resolved cannot act, so it never wins.
+// Only peers that can act (their provider is readable and authorizes them)
+// are counted at all.
 func (r *Reconciler) ensureUniqueOwner(
 	ctx context.Context,
 	object client.Object,
@@ -44,7 +45,7 @@ func (r *Reconciler) ensureUniqueOwner(
 	}
 
 	for _, peer := range peers {
-		if peer.isResolved && outranks(peer, object) {
+		if outranks(peer, object) {
 			return fmt.Errorf(
 				"remote natural key %q is already claimed by %s/%s",
 				naturalKey(object), peer.GetNamespace(), peer.GetName(),
@@ -55,21 +56,15 @@ func (r *Reconciler) ensureUniqueOwner(
 	return nil
 }
 
-// claimPeer is another CR declaring the same remote object. isResolved is
-// false when either provider URL is unknown and only the remote identity
-// matched: the delete path still counts it, to fail safe.
-type claimPeer struct {
-	client.Object
-	isResolved bool
-}
-
 // claimPeers returns the other live (not terminating) objects of object's
 // kind, in any namespace, that declare the same remote object: the same
-// natural key on a provider with the same URL.
+// natural key on a provider with the same URL. A peer whose provider is
+// unreadable or does not authorize it can never adopt the object, so it is
+// not a peer: it neither wins a claim nor blocks a delete or revocation.
 func (r *Reconciler) claimPeers(
 	ctx context.Context,
 	object client.Object,
-) ([]claimPeer, error) {
+) ([]client.Object, error) {
 	list := listFor(object)
 	if list == nil {
 		return nil, nil
@@ -85,9 +80,14 @@ func (r *Reconciler) claimPeers(
 	}
 
 	providers := map[types.NamespacedName]*forgev1.ForgejoProvider{}
-	key, ownURL := naturalKey(object), r.providerURL(ctx, providers, object)
+	// Own authorization is not required: an unauthorized CR still revokes
+	// or deletes what it registered, and must see authorized peers.
+	key, ownURL := naturalKey(object), ""
+	if provider := r.cachedProvider(ctx, providers, object); provider != nil {
+		ownURL = normalizeURL(provider.Spec.URL)
+	}
 
-	var peers []claimPeer
+	var peers []client.Object
 
 	for _, item := range items {
 		other, ok := item.(client.Object)
@@ -104,10 +104,8 @@ func (r *Reconciler) claimPeers(
 		}
 
 		otherURL := r.providerURL(ctx, providers, other)
-		isResolved := ownURL != "" && otherURL != ""
-
-		if !isResolved || otherURL == ownURL {
-			peers = append(peers, claimPeer{other, isResolved})
+		if otherURL != "" && otherURL == ownURL {
+			peers = append(peers, other)
 		}
 	}
 
@@ -121,6 +119,32 @@ func (r *Reconciler) providerURL(
 	providers map[types.NamespacedName]*forgev1.ForgejoProvider,
 	object client.Object,
 ) string {
+	provider := r.cachedProvider(ctx, providers, object)
+	if provider == nil {
+		return ""
+	}
+
+	// A CR its provider does not authorize cannot act, so it never claims.
+	// SSH keys are authorized by the provider's own sshKeys policy.
+	isAuthorized := providerAllows(provider, object)
+	if key, isSSH := object.(*forgev1.ForgejoSSHKey); isSSH {
+		isAuthorized = sshPolicyAllows(provider, key)
+	}
+
+	if !isAuthorized {
+		return ""
+	}
+
+	return normalizeURL(provider.Spec.URL)
+}
+
+// cachedProvider reads object's provider, or returns nil when it cannot be
+// read. providers caches reads.
+func (r *Reconciler) cachedProvider(
+	ctx context.Context,
+	providers map[types.NamespacedName]*forgev1.ForgejoProvider,
+	object client.Object,
+) *forgev1.ForgejoProvider {
 	ref := providerRefOf(object)
 
 	provider, ok := providers[ref]
@@ -133,20 +157,7 @@ func (r *Reconciler) providerURL(
 		providers[ref] = provider
 	}
 
-	// A CR its provider does not authorize cannot act, so it never claims.
-	// SSH keys are authorized by the provider's own sshKeys policy.
-	_, isSSH := object.(*forgev1.ForgejoSSHKey)
-
-	if provider == nil {
-		return ""
-	}
-
-	isAuthorized := isSSH || providerAllows(provider, object)
-	if !isAuthorized {
-		return ""
-	}
-
-	return normalizeURL(provider.Spec.URL)
+	return provider
 }
 
 // normalizeURL lowercases scheme and host and drops trailing slashes, so two

@@ -693,7 +693,9 @@ func TestDeleteWithLivePeerSkipsRemoteDelete_K3(t *testing.T) {
 			peer.SetFinalizers(nil)
 
 			objects := append(
-				lifecycleProvider("forgejo", "http://forgejo.invalid"),
+				allowSSH(
+					lifecycleProvider("forgejo", "http://forgejo.invalid"),
+				),
 				kind.object(forgev1.DeletionPolicyDelete, "7"),
 				peer,
 			)
@@ -974,12 +976,15 @@ func TestSSHKeyAdminPromotionRevokesImmediately_K21(t *testing.T) {
 // K21: revocation must not delete a key a live peer CR still declares.
 func TestSSHKeyRevocationSparesDeclaredKey_K21(t *testing.T) {
 	since := metav1.NewTime(time.Now().Add(-time.Hour))
+	// Self (argo) is outside sshKeys.allowedNamespaces; the peer, in the
+	// provider's own namespace, is authorized.
 	r, kube, req, forgejo := sshKeyFixture(
 		t,
-		nil,
+		allowJake,
 		func(key *forgev1.ForgejoSSHKey) {
 			registeredSSHKey(key)
 
+			key.Namespace, key.Spec.ProviderNamespace = "argo", "forgejo"
 			key.Status.UnauthorizedSince = &since
 		},
 	)
@@ -987,7 +992,10 @@ func TestSSHKeyRevocationSparesDeclaredKey_K21(t *testing.T) {
 
 	peer := storedSSHKey(t, kube, req).DeepCopy()
 
-	peer.Name, peer.ResourceVersion, peer.Status = "peer", "", forgev1.SSHKeyStatus{}
+	peer.Namespace, peer.Spec.ProviderNamespace = "forgejo", ""
+	peer.Name, peer.ResourceVersion = "peer", ""
+	peer.Status = forgev1.SSHKeyStatus{}
+
 	if err := kube.Create(context.Background(), peer); err != nil {
 		t.Fatal(err)
 	}
@@ -1037,6 +1045,101 @@ func TestSSHKeyIndeterminateObservationResetsDebounce_K21(t *testing.T) {
 			stored.Status.UnauthorizedSince,
 			forgejo.requests,
 		)
+	}
+}
+
+// allowSSH lets the provider in objects manage jake's SSH keys.
+func allowSSH(objects []client.Object) []client.Object {
+	for _, object := range objects {
+		if provider, ok := object.(*forgev1.ForgejoProvider); ok {
+			provider.Spec.SSHKeys = &forgev1.SSHKeyPolicy{
+				AllowedUsers: []string{"jake"},
+			}
+		}
+	}
+
+	return objects
+}
+
+// A peer whose provider cannot be read can never adopt the remote object, so
+// it must not keep a Delete-policy CR from deleting it.
+func TestDeleteIgnoresUnresolvedPeer_K4(t *testing.T) {
+	for _, kind := range lifecycleKinds() {
+		t.Run(kind.name, func(t *testing.T) {
+			peer := kind.object(forgev1.DeletionPolicyDelete, "")
+			peer.SetName("y")
+			peer.SetDeletionTimestamp(nil)
+			peer.SetFinalizers(nil)
+			setProviderRef(peer, "bogus")
+
+			objects := append(
+				allowSSH(
+					lifecycleProvider("forgejo", "http://forgejo.invalid"),
+				),
+				kind.object(forgev1.DeletionPolicyDelete, "7"),
+				peer,
+			)
+			kube := lifecycleKube(objects...)
+			transport, requests := recordingForgejo(
+				func(string, string) (int, string) { return http.StatusOK, "{}" },
+			)
+
+			if _, err := kind.reconciler(kube, transport).
+				Reconcile(context.Background(), lifecycleRequest); err != nil {
+				t.Fatal(err)
+			}
+
+			if len(*requests) == 0 {
+				t.Fatal("an unresolvable peer blocked the remote delete")
+			}
+		})
+	}
+}
+
+func setProviderRef(object client.Object, ref string) {
+	switch v := object.(type) {
+	case *forgev1.ForgejoSSHKey:
+		v.Spec.ProviderRef = ref
+
+	case *forgev1.ForgejoOrganization:
+		v.Spec.ProviderRef = ref
+
+	case *forgev1.ForgejoRepository:
+		v.Spec.ProviderRef = ref
+
+	case *forgev1.ForgejoTeam:
+		v.Spec.ProviderRef = ref
+	}
+}
+
+// K21: two CRs declaring one key must not keep each other's key alive once
+// the user leaves sshKeys.allowedUsers: neither may use the provider.
+func TestSSHKeyRevokedDespiteUnauthorizedPeer_K21(t *testing.T) {
+	since := metav1.NewTime(time.Now().Add(-time.Hour))
+	r, kube, req, forgejo := sshKeyFixture(
+		t,
+		&forgev1.SSHKeyPolicy{AllowedUsers: []string{"someone-else"}},
+		func(key *forgev1.ForgejoSSHKey) {
+			registeredSSHKey(key)
+
+			key.Status.UnauthorizedSince = &since
+		},
+	)
+	forgejo.keys = []remoteSSHKey{{ID: 41, Fingerprint: signingKeyFingerprint}}
+
+	peer := storedSSHKey(t, kube, req).DeepCopy()
+
+	peer.Name, peer.ResourceVersion = "peer", ""
+	if err := kube.Create(context.Background(), peer); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := r.Reconcile(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+
+	if forgejo.count("DELETE user/keys/41") != 1 {
+		t.Fatalf("key kept by an unauthorized peer: %v", forgejo.requests)
 	}
 }
 

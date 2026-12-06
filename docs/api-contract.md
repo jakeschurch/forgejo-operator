@@ -24,10 +24,13 @@ in any namespace. The remote object is identified by the provider's `spec.url`
 two providers pointing at one instance share claims and the provider's name
 does not matter. The oldest live claim (`creationTimestamp`, then namespace and
 name) reconciles; newer claims report `Ready=False` ("already claimed by")
-until it goes. Terminating CRs, and CRs whose provider cannot be read, never
-win a claim. A `Delete` CR being deleted while a live peer still declares its remote
-object (a peer with an unreadable provider counts if the natural key matches)
-releases its finalizer **without** deleting it, because the peer will adopt it. This makes a GitOps rename (new CR created, old one pruned) safe.
+until it goes. Only a live peer counts: one that is not terminating, whose
+provider can be read and authorizes it (`allowedNamespaces`, or for
+`ForgejoSSHKey` the `sshKeys` policy). A `Delete` CR being deleted while such a
+peer still declares its remote object releases its finalizer **without**
+deleting it, because the peer will adopt it. A peer that can never act (unreadable
+or unauthorized provider) neither wins a claim nor blocks a delete or an SSH
+key revocation. This makes a GitOps rename (new CR created, old one pruned) safe.
 Generated values are stable and rotate only when `rotationNonce` changes.
 Every generated Secret carries the `forgejo.jakeschurch.com/rotation-nonce`
 annotation, which marks it as the operator's: an existing Secret of the same name
@@ -59,9 +62,8 @@ organizations, repositories and every kind with `providerNamespace`;
 allowlists, and human access tokens must share the provider's namespace. A
 refused CR with `deletionPolicy: Delete` keeps its finalizer on deletion
 (`ProviderUnavailable`); `Orphan` releases. A CR its provider does not authorize
-never wins a claim, but still counts as a live peer that declares the remote
-object: this fails safe, so a `Delete` peer being deleted releases without
-deleting remotely. Before deploying, live CRs in
+never wins a claim and does not count as a peer that declares the remote object,
+so it cannot keep a `Delete` CR from deleting it. Before deploying, live CRs in
 `argo`, `argocd`, `backstage` and `fleet-tuner` reference `providerNamespace:
 forgejo`, so the `forgejo/code-jakeschurch` provider needs
 `allowedNamespaces: [argo, argocd, backstage, fleet-tuner]`.
@@ -274,7 +276,7 @@ Withdrawing authorization withdraws the key, as for GPG keys, whatever the
 the first such observation is recorded in `status.unauthorizedSince`; a second
 one at least 60 seconds later deletes the recorded key (only the key with
 `status.remoteID` that still carries the declared fingerprint, and not while a
-live peer CR declares it) and clears `status.remoteID`. Promotion of the user to site administrator deletes it at
+live peer CR that the `sshKeys` policy authorizes declares it) and clears `status.remoteID`. Promotion of the user to site administrator deletes it at
 once. An authorized or indeterminate observation (for example a failed API
 call) resets the debounce. This also removes a key the user had registered
 before the CR adopted it, and its ownership proof is lost with it.

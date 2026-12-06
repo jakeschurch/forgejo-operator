@@ -78,6 +78,22 @@ func (r *SSHKeyReconciler) SetupWithManager(m ctrl.Manager) error {
 		Complete(r)
 }
 
+// sshPolicyAllows reports whether provider's sshKeys policy covers key's
+// user and namespace. It ignores the site-administrator check.
+func sshPolicyAllows(
+	provider *forgev1.ForgejoProvider,
+	key *forgev1.ForgejoSSHKey,
+) bool {
+	policy := provider.Spec.SSHKeys
+
+	if policy == nil || !slices.Contains(policy.AllowedUsers, key.Spec.User) {
+		return false
+	}
+
+	return key.Namespace == provider.Namespace ||
+		slices.Contains(policy.AllowedNamespaces, key.Namespace)
+}
+
 func sshProviderNS(key *forgev1.ForgejoSSHKey) string {
 	return providerNS(key.Namespace, forgev1.CommonSpec{ProviderNamespace: key.Spec.ProviderNamespace})
 }

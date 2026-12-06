@@ -967,6 +967,43 @@ func TestPushMirrorAdoptRecordsHashWithoutWrites(t *testing.T) {
 	requireReadOnly(t, requests)
 }
 
+// A mirror is identified by its recorded remote_name first: if Forgejo ever
+// rewrites remote_address, an exact URL match finds nothing and a duplicate
+// mirror would be created on every pass.
+func TestPushMirrorMatchesRecordedRemoteNameFirst_K24(t *testing.T) {
+	object, kube := pushMirrorFixture("x-access-token")
+	object.Status.RemoteID = "remote_mirror_a"
+	object.Status.CredentialHash = pushMirrorCredentialHash(
+		"x-access-token", "ghp-sensitive",
+	)
+
+	var requests []string
+
+	listing := `[{"remote_name":"remote_mirror_a",` +
+		`"remote_address":"https://github.com/jakeschurch/homelab"}]`
+	transport := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		requests = append(requests, r.Method+" "+r.URL.Path)
+		if r.Method == http.MethodGet {
+			return response(http.StatusOK, listing), nil
+		}
+
+		return response(http.StatusCreated, `{"remote_name":"duplicate"}`), nil
+	})
+	api, _ := forgeapi.New("https://forgejo.invalid", "admin",
+		forgeapi.WithHTTPClient(&http.Client{Transport: transport}),
+		forgeapi.WithRetries(0))
+	reconciler := managedReconciler{
+		Reconciler: Reconciler{Client: kube, Transport: transport},
+	}
+
+	id, err := reconciler.reconcile(context.Background(), api, object)
+	if err != nil || id != "remote_mirror_a" {
+		t.Fatalf("id=%q err=%v", id, err)
+	}
+
+	requireReadOnly(t, requests)
+}
+
 func requireReadOnly(t *testing.T, requests []string) {
 	t.Helper()
 	for _, request := range requests {

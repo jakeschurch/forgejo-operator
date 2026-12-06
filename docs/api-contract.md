@@ -412,3 +412,10 @@ let it go.
 `pushAllowlistUsers` and `pushAllowlistDeployKeys` are authoritative: an empty
 allowlist is sent as `enable_push_whitelist: false` with no users, so removing the
 last entry switches a previously declared (or hand-set) allowlist off.
+
+## Push mirrors
+
+Forgejo has no API to edit a push mirror (only create, read, delete and sync), so
+`interval` and `syncOnCommit` are immutable; to change them, delete the mirror and
+recreate the resource. A mirror is identified by the `remote_name` recorded in
+`status.remoteID`, falling back to an exact `destinationURL` match.

@@ -272,6 +272,7 @@ type WebhookSpec struct {
 }
 
 // +kubebuilder:validation:XValidation:rule="self.providerRef == oldSelf.providerRef && self.owner == oldSelf.owner && self.repository == oldSelf.repository && self.destinationURL == oldSelf.destinationURL",message="remote identity fields are immutable"
+// +kubebuilder:validation:XValidation:rule="has(self.interval) == has(oldSelf.interval) && (!has(self.interval) || self.interval == oldSelf.interval) && (has(self.syncOnCommit) && self.syncOnCommit) == (has(oldSelf.syncOnCommit) && oldSelf.syncOnCommit)",message="interval and syncOnCommit are immutable: Forgejo cannot edit a push mirror"
 type PushMirrorSpec struct {
 	CommonSpec           `json:",inline"`
 	Owner                string                   `json:"owner"`

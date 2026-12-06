@@ -47,6 +47,12 @@ type ForgejoProviderSpec struct {
 	// or 0s uses 15s; typed Go clients always send 0s for an unset value.
 	// +kubebuilder:validation:XValidation:rule="duration(self) >= duration('0s') && duration(self) <= duration('5m')",message="requestTimeout must be a Go duration between 0s and 5m"
 	RequestTimeout metav1.Duration `json:"requestTimeout,omitempty"`
+	// AllowedNamespaces opts other namespaces into this provider for
+	// organizations, repositories and the other kinds with providerNamespace.
+	// The provider's own namespace is always allowed; no wildcards. SSH and
+	// GPG keys use their own sshKeys/gpgKeys allowlists instead.
+	// +optional
+	AllowedNamespaces []string `json:"allowedNamespaces,omitempty"`
 	// HumanAccessTokens lets ForgejoAccessTokens with accountType Human, in this
 	// provider's namespace, mint tokens for the listed users. Unset refuses them.
 	// +optional

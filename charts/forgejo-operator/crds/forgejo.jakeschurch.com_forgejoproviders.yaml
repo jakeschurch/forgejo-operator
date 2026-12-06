@@ -37,6 +37,15 @@ spec:
             type: object
           spec:
             properties:
+              allowedNamespaces:
+                description: |-
+                  AllowedNamespaces opts other namespaces into this provider for
+                  organizations, repositories and the other kinds with providerNamespace.
+                  The provider's own namespace is always allowed; no wildcards. SSH and
+                  GPG keys use their own sshKeys/gpgKeys allowlists instead.
+                items:
+                  type: string
+                type: array
               externalURL:
                 description: |-
                   ExternalURL is the canonical user-facing URL for this installation.

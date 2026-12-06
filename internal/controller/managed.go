@@ -63,11 +63,7 @@ func (r *managedReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 		})
 	}
 
-	api, err := r.providerClient(
-		ctx,
-		providerNS(object.GetNamespace(), *spec),
-		spec.ProviderRef,
-	)
+	api, err := r.commonProviderClient(ctx, object, *spec)
 	if err == nil {
 		err = r.ensureUniqueOwner(ctx, object)
 	}

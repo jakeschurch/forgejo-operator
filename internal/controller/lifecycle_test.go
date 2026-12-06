@@ -800,7 +800,10 @@ func TestClaimDistinguishesProviderURLs_K4(t *testing.T) {
 
 	objects := append(
 		lifecycleProvider("argo", "http://one.invalid"),
-		lifecycleProvider("forgejo", "http://two.invalid")...)
+		allowNamespaces(
+			lifecycleProvider("forgejo", "http://two.invalid"),
+			"argo",
+		)...)
 	local := claimRepo("argo", "repo-local", "", now)
 	shared := claimRepo("argo", "repo-shared", "forgejo", now.Add(time.Minute))
 	kube := lifecycleKube(append(objects, local, shared)...)
@@ -1034,5 +1037,109 @@ func TestSSHKeyIndeterminateObservationResetsDebounce_K21(t *testing.T) {
 			stored.Status.UnauthorizedSince,
 			forgejo.requests,
 		)
+	}
+}
+
+// allowNamespaces sets the provider-wide allowlist on the provider in objects.
+func allowNamespaces(
+	objects []client.Object,
+	namespaces ...string,
+) []client.Object {
+	for _, object := range objects {
+		if provider, ok := object.(*forgev1.ForgejoProvider); ok {
+			provider.Spec.AllowedNamespaces = namespaces
+		}
+	}
+
+	return objects
+}
+
+// K5: a CR may only use a provider in another namespace when that provider
+// lists the CR's namespace; otherwise no request reaches Forgejo.
+func TestProviderNamespaceRequiresOptIn_K5(t *testing.T) {
+	cases := []struct {
+		name          string
+		namespace     string
+		allowed       []string
+		isReadyWanted bool
+	}{
+		{
+			name:          "cross-namespace unlisted",
+			namespace:     "argo",
+			isReadyWanted: false,
+		},
+		{
+			name:          "cross-namespace listed",
+			namespace:     "argo",
+			allowed:       []string{"argo"},
+			isReadyWanted: true,
+		},
+		{name: "same namespace", namespace: "forgejo", isReadyWanted: true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := claimRepo(tc.namespace, "repo", "forgejo", time.Now())
+			objects := allowNamespaces(
+				lifecycleProvider("forgejo", "http://forgejo.invalid"),
+				tc.allowed...)
+			kube := lifecycleKube(append(objects, repo)...)
+			transport, requests := recordingForgejo(
+				func(string, string) (int, string) { return http.StatusOK, `{"id":5}` },
+			)
+			r := &RepositoryReconciler{
+				Reconciler{Client: kube, Transport: transport},
+			}
+
+			if _, err := r.Reconcile(
+				context.Background(),
+				requestFor(repo),
+			); err != nil {
+				t.Fatal(err)
+			}
+
+			ready := readyOf(t, kube, repo)
+			isReady := ready.Status == metav1.ConditionTrue
+
+			if isReady != tc.isReadyWanted {
+				t.Fatalf("ready=%+v, want ready=%t", ready, tc.isReadyWanted)
+			}
+
+			isRefused := ready.Reason == "ProviderNotAuthorized" &&
+				len(*requests) == 0
+			if !tc.isReadyWanted && !isRefused {
+				t.Fatalf("reason=%s requests=%v", ready.Reason, *requests)
+			}
+		})
+	}
+}
+
+// K5: an unauthorized Delete-policy CR keeps its finalizer and says why.
+func TestUnauthorizedProviderBlocksDelete_K5(t *testing.T) {
+	now := metav1.Now()
+	repo := claimRepo("argo", "repo", "forgejo", time.Now())
+	repo.Finalizers = []string{finalizer}
+	repo.DeletionTimestamp = &now
+	repo.Spec.DeletionPolicy = forgev1.DeletionPolicyDelete
+	repo.Status.RemoteID = "5"
+	kube := lifecycleKube(
+		append(lifecycleProvider("forgejo", "http://forgejo.invalid"), repo)...)
+	transport, requests := recordingForgejo(
+		func(string, string) (int, string) { return http.StatusNoContent, "" },
+	)
+	r := &RepositoryReconciler{Reconciler{Client: kube, Transport: transport}}
+
+	if _, err := r.Reconcile(
+		context.Background(),
+		requestFor(repo),
+	); err == nil {
+		t.Fatal("unauthorized Delete must back off")
+	}
+
+	ready := readyOf(t, kube, repo)
+	isBlocked := ready.Reason == "ProviderUnavailable" && len(*requests) == 0
+
+	if !isBlocked {
+		t.Fatalf("ready=%+v requests=%v", ready, *requests)
 	}
 }

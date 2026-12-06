@@ -38,6 +38,23 @@ Credentials are never copied to specs, status, events, or logs.
 The operator watches all namespaces, but all Secret references are resolved in
 the custom resource's namespace.
 
+**BREAKING (K5):** a CR that names a provider in another namespace
+(`spec.providerNamespace`) is refused with `Ready=False,
+reason=ProviderNotAuthorized`, and makes no Forgejo request, unless that
+provider lists the CR's namespace in `spec.allowedNamespaces` (exact names, no
+wildcards). The provider's own namespace is always allowed. This applies to
+organizations, repositories and every kind with `providerNamespace`;
+`ForgejoSSHKey` and `ForgejoGPGKey` keep their own `sshKeys`/`gpgKeys`
+allowlists, and human access tokens must share the provider's namespace. A
+refused CR with `deletionPolicy: Delete` keeps its finalizer on deletion
+(`ProviderUnavailable`); `Orphan` releases. A CR its provider does not authorize
+never wins a claim, but still counts as a live peer that declares the remote
+object: this fails safe, so a `Delete` peer being deleted releases without
+deleting remotely. Before deploying, live CRs in
+`argo`, `argocd`, `backstage` and `fleet-tuner` reference `providerNamespace:
+forgejo`, so the `forgejo/code-jakeschurch` provider needs
+`allowedNamespaces: [argo, argocd, backstage, fleet-tuner]`.
+
 ## User signing keys
 
 2026-11-11: `ForgejoGPGKey` manages an OpenPGP signing key for an existing user.

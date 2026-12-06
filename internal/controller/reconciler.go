@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -83,8 +84,8 @@ func (r *Reconciler) claimPeers(
 		return nil, fmt.Errorf("inspect duplicate owners: %w", err)
 	}
 
-	urls := map[types.NamespacedName]string{}
-	key, ownURL := naturalKey(object), r.providerURL(ctx, urls, object)
+	providers := map[types.NamespacedName]*forgev1.ForgejoProvider{}
+	key, ownURL := naturalKey(object), r.providerURL(ctx, providers, object)
 
 	var peers []claimPeer
 
@@ -102,7 +103,7 @@ func (r *Reconciler) claimPeers(
 			continue
 		}
 
-		otherURL := r.providerURL(ctx, urls, other)
+		otherURL := r.providerURL(ctx, providers, other)
 		isResolved := ownURL != "" && otherURL != ""
 
 		if !isResolved || otherURL == ownURL {
@@ -114,26 +115,38 @@ func (r *Reconciler) claimPeers(
 }
 
 // providerURL returns the normalized URL of object's provider, or "" when it
-// cannot be read. Results are cached per call in urls.
+// cannot be read or does not authorize object. providers caches reads.
 func (r *Reconciler) providerURL(
 	ctx context.Context,
-	urls map[types.NamespacedName]string,
+	providers map[types.NamespacedName]*forgev1.ForgejoProvider,
 	object client.Object,
 ) string {
 	ref := providerRefOf(object)
-	if cached, ok := urls[ref]; ok {
-		return cached
+
+	provider, ok := providers[ref]
+	if !ok {
+		provider = &forgev1.ForgejoProvider{}
+		if err := r.Get(ctx, ref, provider); err != nil {
+			provider = nil
+		}
+
+		providers[ref] = provider
 	}
 
-	var provider forgev1.ForgejoProvider
+	// A CR its provider does not authorize cannot act, so it never claims.
+	// SSH keys are authorized by the provider's own sshKeys policy.
+	_, isSSH := object.(*forgev1.ForgejoSSHKey)
 
-	if err := r.Get(ctx, ref, &provider); err == nil {
-		urls[ref] = normalizeURL(provider.Spec.URL)
-	} else {
-		urls[ref] = ""
+	if provider == nil {
+		return ""
 	}
 
-	return urls[ref]
+	isAuthorized := isSSH || providerAllows(provider, object)
+	if !isAuthorized {
+		return ""
+	}
+
+	return normalizeURL(provider.Spec.URL)
 }
 
 // normalizeURL lowercases scheme and host and drops trailing slashes, so two
@@ -361,6 +374,57 @@ func providerNS(objNamespace string, c forgev1.CommonSpec) string {
 	return objNamespace
 }
 
+// providerNotAuthorizedError refuses a provider in another namespace that
+// has not listed the CR's namespace in spec.allowedNamespaces.
+type providerNotAuthorizedError struct{ namespace, provider string }
+
+func (e *providerNotAuthorizedError) Error() string {
+	return fmt.Sprintf("provider %s does not list namespace %q in "+
+		"spec.allowedNamespaces", e.provider, e.namespace)
+}
+
+func (e *providerNotAuthorizedError) ConditionReason() string {
+	return "ProviderNotAuthorized"
+}
+
+// providerAllows reports whether provider serves object's namespace.
+func providerAllows(
+	provider *forgev1.ForgejoProvider,
+	object client.Object,
+) bool {
+	namespace := object.GetNamespace()
+
+	return namespace == provider.Namespace ||
+		slices.Contains(provider.Spec.AllowedNamespaces, namespace)
+}
+
+// commonProviderClient returns the API client of a CommonSpec object's
+// provider, refusing one in another namespace that has not opted it in.
+func (r *Reconciler) commonProviderClient(
+	ctx context.Context,
+	object client.Object,
+	spec forgev1.CommonSpec,
+) (*forgeapi.Client, error) {
+	ref := types.NamespacedName{
+		Namespace: providerNS(object.GetNamespace(), spec),
+		Name:      spec.ProviderRef,
+	}
+
+	var provider forgev1.ForgejoProvider
+
+	if err := r.Get(ctx, ref, &provider); err != nil {
+		return nil, fmt.Errorf("get provider: %w", err)
+	}
+
+	if !providerAllows(&provider, object) {
+		return nil, &providerNotAuthorizedError{
+			namespace: object.GetNamespace(), provider: ref.String(),
+		}
+	}
+
+	return r.providerClient(ctx, ref.Namespace, ref.Name)
+}
+
 // providerUnavailableError blocks a Delete-policy finalizer whose provider,
 // credential or authorization the operator cannot use.
 type providerUnavailableError struct{ err error }
@@ -451,9 +515,7 @@ func (r *Reconciler) deleteWithProvider(
 	ctx context.Context,
 	f finalization,
 ) error {
-	namespace := providerNS(f.object.GetNamespace(), *f.spec)
-
-	api, err := r.providerClient(ctx, namespace, f.spec.ProviderRef)
+	api, err := r.commonProviderClient(ctx, f.object, *f.spec)
 	if err != nil {
 		return &providerUnavailableError{err}
 	}
@@ -511,11 +573,7 @@ func (r *OrganizationReconciler) Reconcile(ctx context.Context, req ctrl.Request
 		})
 	}
 
-	api, err := r.providerClient(
-		ctx,
-		providerNS(object.Namespace, object.Spec.CommonSpec),
-		object.Spec.ProviderRef,
-	)
+	api, err := r.commonProviderClient(ctx, &object, object.Spec.CommonSpec)
 	if err == nil {
 		err = r.ensureUniqueOwner(ctx, &object)
 	}
@@ -591,11 +649,7 @@ func (r *RepositoryReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		})
 	}
 
-	api, err := r.providerClient(
-		ctx,
-		providerNS(object.Namespace, object.Spec.CommonSpec),
-		object.Spec.ProviderRef,
-	)
+	api, err := r.commonProviderClient(ctx, &object, object.Spec.CommonSpec)
 	if err == nil {
 		err = r.ensureUniqueOwner(ctx, &object)
 	}

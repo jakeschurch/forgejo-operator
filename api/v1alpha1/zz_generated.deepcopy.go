@@ -730,6 +730,11 @@ func (in *ForgejoProviderSpec) DeepCopyInto(out *ForgejoProviderSpec) {
 	*out = *in
 	in.TokenSecretRef.DeepCopyInto(&out.TokenSecretRef)
 	out.RequestTimeout = in.RequestTimeout
+	if in.AllowedNamespaces != nil {
+		in, out := &in.AllowedNamespaces, &out.AllowedNamespaces
+		*out = make([]string, len(*in))
+		copy(*out, *in)
+	}
 	if in.HumanAccessTokens != nil {
 		in, out := &in.HumanAccessTokens, &out.HumanAccessTokens
 		*out = new(HumanAccessTokenPolicy)

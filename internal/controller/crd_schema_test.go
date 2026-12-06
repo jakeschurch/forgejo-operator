@@ -15,6 +15,12 @@ func crdSchema(t *testing.T, file string) map[string]any {
 	data, err := os.ReadFile(
 		filepath.Join("..", "..", "config", "crd", "bases", file),
 	)
+	// The package build's source is Go-only; the flake testReport ships the
+	// CRDs and sets FORGEJO_OPERATOR_REQUIRE_CRDS so CI cannot skip this.
+	if os.IsNotExist(err) && os.Getenv("FORGEJO_OPERATOR_REQUIRE_CRDS") == "" {
+		t.Skip("config/crd/bases is not in this source tree")
+	}
+
 	if err != nil {
 		t.Fatal(err)
 	}

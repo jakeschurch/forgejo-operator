@@ -44,12 +44,22 @@
           # Integration tests skip without FORGEJO_BIN, as in the default build.
           testReport = operator.overrideAttrs (old: {
             pname = "forgejo-operator-test-report";
+            # Tests also read the generated CRDs; the package source stays Go-only.
+            src = pkgs.lib.fileset.toSource {
+              root = ./.;
+              fileset = pkgs.lib.fileset.unions [
+                ./go.mod
+                ./go.sum
+                (pkgs.lib.fileset.fileFilter (file: file.hasExt "go") ./.)
+                ./config/crd/bases
+              ];
+            };
             doCheck = false;
             dontFixup = true;
             postInstall = "";
             buildPhase = ''
               runHook preBuild
-              export HOME=$TMPDIR
+              export HOME=$TMPDIR FORGEJO_OPERATOR_REQUIRE_CRDS=1
               mkdir -p $out
               vet=0; tst=0
               go vet ./... > $out/vet.log 2>&1 || vet=$?

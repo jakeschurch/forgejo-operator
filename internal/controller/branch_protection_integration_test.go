@@ -178,3 +178,68 @@ func TestIntegrationBranchProtectionPushAllowlist(t *testing.T) {
 		t.Fatalf("allowlisted bot could not push: %v", err)
 	}
 }
+
+// Forgejo's PATCH keeps omitted fields: clearing the allowlist in the spec must
+// send it disabled, or the old allowlist stays in force.
+func TestIntegrationBranchProtectionClearedPushAllowlist_K31(t *testing.T) {
+	f := startForgejo(t)
+	harness := newOperatorHarness(t, f)
+	api := f.client(t, f.providerToken)
+	ctx := context.Background()
+
+	const name, bot = "cleared-allowlist", "cleared-bot"
+
+	path := "repos/" + integrationAdmin + "/" + name
+
+	err := api.Do(ctx, http.MethodPost, "user/repos", map[string]any{
+		"name": name, "auto_init": true, "default_branch": "main",
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	f.createUser(t, bot)
+
+	err = api.Do(ctx, http.MethodPut, path+"/collaborators/"+bot,
+		map[string]any{"permission": "write"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	object := &forgev1.ForgejoBranchProtection{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: name, Namespace: integrationNamespace,
+		},
+		Spec: forgev1.BranchProtectionSpec{
+			CommonSpec: forgev1.CommonSpec{ProviderRef: "default"},
+			Owner:      integrationAdmin, Repository: name, Branch: "main",
+			EnablePush: true, PushAllowlistUsers: []string{bot},
+		},
+	}
+	reconciler := &managedReconciler{
+		Reconciler: Reconciler{Client: harness.kube},
+	}
+
+	var protection struct {
+		EnablePushWhitelist bool     `json:"enable_push_whitelist"`
+		Usernames           []string `json:"push_whitelist_usernames"`
+	}
+
+	for _, users := range [][]string{{bot}, nil} {
+		object.Spec.PushAllowlistUsers = users
+		if _, err := reconciler.reconcile(ctx, api, object); err != nil {
+			t.Fatal(err)
+		}
+
+		err := api.Do(ctx, http.MethodGet, path+"/branch_protections/main",
+			nil, &protection)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if protection.EnablePushWhitelist != (len(users) > 0) ||
+			len(protection.Usernames) != len(users) {
+			t.Fatalf("declared %v, Forgejo has %+v", users, protection)
+		}
+	}
+}

@@ -2249,15 +2249,21 @@ func TestBranchProtectionSendsPushAllowlist(t *testing.T) {
 	}
 }
 
-// An undeclared allowlist must leave the wire payload exactly as it was, so
-// existing rules (margo's queue protections) are not disturbed.
-func TestBranchProtectionOmitsEmptyPushAllowlist(t *testing.T) {
+// Removing the last allowlisted user must switch the remote allowlist off:
+// Forgejo's PATCH keeps omitted fields, so omitting them left it in force.
+func TestBranchProtectionClearsEmptyPushAllowlist_K31(t *testing.T) {
 	sent := branchProtectionPayload(t, forgev1.BranchProtectionSpec{
 		Owner: "jake", Repository: "margo", Branch: "main", EnablePush: true,
 	})
-	for _, key := range []string{"enable_push_whitelist", "push_whitelist_usernames", "push_whitelist_deploy_keys"} {
-		if _, ok := sent[key]; ok {
-			t.Fatalf("payload carried %s without a declared allowlist: %#v", key, sent)
+
+	want := map[string]any{
+		"enable_push_whitelist":      false,
+		"push_whitelist_deploy_keys": false,
+		"push_whitelist_usernames":   []any{},
+	}
+	for key, value := range want {
+		if fmt.Sprint(sent[key]) != fmt.Sprint(value) {
+			t.Fatalf("empty allowlist not sent as disabled: %#v", sent)
 		}
 	}
 }

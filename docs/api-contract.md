@@ -406,3 +406,9 @@ longer exists its tokens are gone and deletion succeeds. Otherwise, without a us
 password (the robot CR or its Secret was removed, and the account was orphaned), the
 CR stays `Degraded` and retries; set `deletionPolicy: Orphan` to keep the token and
 let it go.
+
+## Branch protections
+
+`pushAllowlistUsers` and `pushAllowlistDeployKeys` are authoritative: an empty
+allowlist is sent as `enable_push_whitelist: false` with no users, so removing the
+last entry switches a previously declared (or hand-set) allowlist off.

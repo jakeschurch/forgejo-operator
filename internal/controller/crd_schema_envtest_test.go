@@ -299,3 +299,43 @@ func checkProviderNamespaceImmutable(
 		)
 	}
 }
+
+func TestCRDVisibilityEnumEnvtest_K16(t *testing.T) {
+	kube := startSchemaEnv(t)
+	cases := []struct {
+		kind, value string
+		valid       bool
+	}{
+		{"ForgejoRepository", "public", true},
+		{"ForgejoRepository", "private", true},
+		{"ForgejoRepository", "Private", false},
+		{"ForgejoRepository", "limited", false},
+		{"ForgejoRepository", "", false},
+		{"ForgejoOrganization", "public", true},
+		{"ForgejoOrganization", "limited", true},
+		{"ForgejoOrganization", "private", true},
+		{"ForgejoOrganization", "Private", false},
+		{"ForgejoOrganization", "internal", false},
+	}
+
+	for i, tc := range cases {
+		spec := mergeSpec(
+			commonKinds()[tc.kind],
+			map[string]any{"providerRef": "p", "visibility": tc.value},
+		)
+		err := kube.Create(
+			context.Background(),
+			schemaObject(tc.kind, fmt.Sprintf("v%d", i), spec),
+		)
+
+		if tc.valid && err != nil {
+			t.Errorf("%s visibility=%q rejected: %v", tc.kind, tc.value, err)
+		} else if !tc.valid {
+			wantInvalid(
+				t,
+				fmt.Sprintf("%s visibility=%q", tc.kind, tc.value),
+				err,
+			)
+		}
+	}
+}

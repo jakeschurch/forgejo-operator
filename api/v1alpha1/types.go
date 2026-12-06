@@ -104,49 +104,50 @@ type HumanAccessTokenPolicy struct {
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
 type ForgejoProvider struct {
-	metav1.TypeMeta   `json:",inline"`
-	metav1.ObjectMeta `json:"metadata,omitempty"`
+	metav1.TypeMeta   `                    json:",inline"`
+	metav1.ObjectMeta `                    json:"metadata,omitempty"`
 	Spec              ForgejoProviderSpec `json:"spec"`
 	Status            CommonStatus        `json:"status,omitempty"`
 }
 
 // +kubebuilder:object:root=true
 type ForgejoProviderList struct {
-	metav1.TypeMeta `json:",inline"`
-	metav1.ListMeta `json:"metadata,omitempty"`
+	metav1.TypeMeta `                  json:",inline"`
+	metav1.ListMeta `                  json:"metadata,omitempty"`
 	Items           []ForgejoProvider `json:"items"`
 }
 
 // +kubebuilder:validation:XValidation:rule="self.providerRef == oldSelf.providerRef && self.name == oldSelf.name",message="providerRef and name are immutable"
 // +kubebuilder:validation:XValidation:rule="has(self.providerNamespace) == has(oldSelf.providerNamespace) && (!has(self.providerNamespace) || self.providerNamespace == oldSelf.providerNamespace)",message="providerNamespace is immutable"
 type OrganizationSpec struct {
-	CommonSpec  `json:",inline"`
+	CommonSpec  `       json:",inline"`
 	Name        string `json:"name"`
 	FullName    string `json:"fullName,omitempty"`
 	Description string `json:"description,omitempty"`
-	Visibility  string `json:"visibility,omitempty"`
+	// +kubebuilder:validation:Enum=public;limited;private
+	Visibility string `json:"visibility,omitempty"`
 }
 
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
 type ForgejoOrganization struct {
-	metav1.TypeMeta   `json:",inline"`
-	metav1.ObjectMeta `json:"metadata,omitempty"`
+	metav1.TypeMeta   `                 json:",inline"`
+	metav1.ObjectMeta `                 json:"metadata,omitempty"`
 	Spec              OrganizationSpec `json:"spec"`
 	Status            CommonStatus     `json:"status,omitempty"`
 }
 
 // +kubebuilder:object:root=true
 type ForgejoOrganizationList struct {
-	metav1.TypeMeta `json:",inline"`
-	metav1.ListMeta `json:"metadata,omitempty"`
+	metav1.TypeMeta `                      json:",inline"`
+	metav1.ListMeta `                      json:"metadata,omitempty"`
 	Items           []ForgejoOrganization `json:"items"`
 }
 
 // +kubebuilder:validation:XValidation:rule="self.providerRef == oldSelf.providerRef && self.organization == oldSelf.organization && self.name == oldSelf.name",message="providerRef, organization, and name are immutable"
 // +kubebuilder:validation:XValidation:rule="has(self.providerNamespace) == has(oldSelf.providerNamespace) && (!has(self.providerNamespace) || self.providerNamespace == oldSelf.providerNamespace)",message="providerNamespace is immutable"
 type TeamSpec struct {
-	CommonSpec              `json:",inline"`
+	CommonSpec              `         json:",inline"`
 	Organization            string   `json:"organization"`
 	Name                    string   `json:"name"`
 	Description             string   `json:"description,omitempty"`
@@ -159,7 +160,7 @@ type TeamSpec struct {
 // +kubebuilder:validation:XValidation:rule="self.providerRef == oldSelf.providerRef && self.organization == oldSelf.organization && self.username == oldSelf.username",message="providerRef, organization, and username are immutable"
 // +kubebuilder:validation:XValidation:rule="has(self.providerNamespace) == has(oldSelf.providerNamespace) && (!has(self.providerNamespace) || self.providerNamespace == oldSelf.providerNamespace)",message="providerNamespace is immutable"
 type MembershipSpec struct {
-	CommonSpec   `json:",inline"`
+	CommonSpec   `         json:",inline"`
 	Organization string   `json:"organization"`
 	Username     string   `json:"username"`
 	Teams        []string `json:"teams,omitempty"`
@@ -168,7 +169,7 @@ type MembershipSpec struct {
 // +kubebuilder:validation:XValidation:rule="self.providerRef == oldSelf.providerRef && self.username == oldSelf.username",message="providerRef and username are immutable"
 // +kubebuilder:validation:XValidation:rule="has(self.providerNamespace) == has(oldSelf.providerNamespace) && (!has(self.providerNamespace) || self.providerNamespace == oldSelf.providerNamespace)",message="providerNamespace is immutable"
 type RobotAccountSpec struct {
-	CommonSpec         `json:",inline"`
+	CommonSpec         `       json:",inline"`
 	Username           string `json:"username"`
 	Email              string `json:"email,omitempty"`
 	PasswordSecretName string `json:"passwordSecretName,omitempty"`
@@ -204,10 +205,11 @@ type AccessTokenSpec struct {
 // +kubebuilder:validation:XValidation:rule="self.providerRef == oldSelf.providerRef && self.owner == oldSelf.owner && self.name == oldSelf.name",message="providerRef, owner, and name are immutable"
 // +kubebuilder:validation:XValidation:rule="has(self.providerNamespace) == has(oldSelf.providerNamespace) && (!has(self.providerNamespace) || self.providerNamespace == oldSelf.providerNamespace)",message="providerNamespace is immutable"
 type RepositorySpec struct {
-	CommonSpec    `json:",inline"`
-	Owner         string            `json:"owner"`
-	Name          string            `json:"name"`
-	Description   string            `json:"description,omitempty"`
+	CommonSpec  `       json:",inline"`
+	Owner       string `json:"owner"`
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	// +kubebuilder:validation:Enum=public;private
 	Visibility    string            `json:"visibility,omitempty"`
 	DefaultBranch string            `json:"defaultBranch,omitempty"`
 	Topics        []string          `json:"topics,omitempty"`
@@ -248,7 +250,7 @@ type RepositoryImport struct {
 // +kubebuilder:validation:XValidation:rule="self.providerRef == oldSelf.providerRef && self.owner == oldSelf.owner && self.repository == oldSelf.repository && self.username == oldSelf.username",message="remote identity fields are immutable"
 // +kubebuilder:validation:XValidation:rule="has(self.providerNamespace) == has(oldSelf.providerNamespace) && (!has(self.providerNamespace) || self.providerNamespace == oldSelf.providerNamespace)",message="providerNamespace is immutable"
 type CollaboratorSpec struct {
-	CommonSpec `json:",inline"`
+	CommonSpec `       json:",inline"`
 	Owner      string `json:"owner"`
 	Repository string `json:"repository"`
 	Username   string `json:"username"`
@@ -320,7 +322,7 @@ type PushMirrorSpec struct {
 // +kubebuilder:validation:XValidation:rule="self.providerRef == oldSelf.providerRef && self.owner == oldSelf.owner && self.repository == oldSelf.repository && self.branch == oldSelf.branch",message="remote identity fields are immutable"
 // +kubebuilder:validation:XValidation:rule="has(self.providerNamespace) == has(oldSelf.providerNamespace) && (!has(self.providerNamespace) || self.providerNamespace == oldSelf.providerNamespace)",message="providerNamespace is immutable"
 type BranchProtectionSpec struct {
-	CommonSpec             `json:",inline"`
+	CommonSpec             `         json:",inline"`
 	Owner                  string   `json:"owner"`
 	Repository             string   `json:"repository"`
 	Branch                 string   `json:"branch"`
@@ -340,7 +342,7 @@ type BranchProtectionSpec struct {
 // +kubebuilder:validation:XValidation:rule="self.providerRef == oldSelf.providerRef && self.owner == oldSelf.owner && self.repository == oldSelf.repository && self.pattern == oldSelf.pattern",message="remote identity fields are immutable"
 // +kubebuilder:validation:XValidation:rule="has(self.providerNamespace) == has(oldSelf.providerNamespace) && (!has(self.providerNamespace) || self.providerNamespace == oldSelf.providerNamespace)",message="providerNamespace is immutable"
 type TagProtectionSpec struct {
-	CommonSpec     `json:",inline"`
+	CommonSpec     `         json:",inline"`
 	Owner          string   `json:"owner"`
 	Repository     string   `json:"repository"`
 	Pattern        string   `json:"pattern"`
@@ -351,7 +353,7 @@ type TagProtectionSpec struct {
 // +kubebuilder:validation:XValidation:rule="self.providerRef == oldSelf.providerRef && self.owner == oldSelf.owner && has(self.repository) == has(oldSelf.repository) && (!has(self.repository) || self.repository == oldSelf.repository) && self.name == oldSelf.name",message="remote identity fields are immutable"
 // +kubebuilder:validation:XValidation:rule="has(self.providerNamespace) == has(oldSelf.providerNamespace) && (!has(self.providerNamespace) || self.providerNamespace == oldSelf.providerNamespace)",message="providerNamespace is immutable"
 type LabelSpec struct {
-	CommonSpec  `json:",inline"`
+	CommonSpec  `       json:",inline"`
 	Owner       string `json:"owner"`
 	Repository  string `json:"repository,omitempty"`
 	Name        string `json:"name"`
@@ -362,32 +364,32 @@ type LabelSpec struct {
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
 type ForgejoTeam struct {
-	metav1.TypeMeta   `json:",inline"`
-	metav1.ObjectMeta `json:"metadata,omitempty"`
+	metav1.TypeMeta   `             json:",inline"`
+	metav1.ObjectMeta `             json:"metadata,omitempty"`
 	Spec              TeamSpec     `json:"spec"`
 	Status            CommonStatus `json:"status,omitempty"`
 }
 
 // +kubebuilder:object:root=true
 type ForgejoTeamList struct {
-	metav1.TypeMeta `json:",inline"`
-	metav1.ListMeta `json:"metadata,omitempty"`
+	metav1.TypeMeta `              json:",inline"`
+	metav1.ListMeta `              json:"metadata,omitempty"`
 	Items           []ForgejoTeam `json:"items"`
 }
 
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
 type ForgejoMembership struct {
-	metav1.TypeMeta   `json:",inline"`
-	metav1.ObjectMeta `json:"metadata,omitempty"`
+	metav1.TypeMeta   `               json:",inline"`
+	metav1.ObjectMeta `               json:"metadata,omitempty"`
 	Spec              MembershipSpec `json:"spec"`
 	Status            CommonStatus   `json:"status,omitempty"`
 }
 
 // +kubebuilder:object:root=true
 type ForgejoMembershipList struct {
-	metav1.TypeMeta `json:",inline"`
-	metav1.ListMeta `json:"metadata,omitempty"`
+	metav1.TypeMeta `                    json:",inline"`
+	metav1.ListMeta `                    json:"metadata,omitempty"`
 	Items           []ForgejoMembership `json:"items"`
 }
 
@@ -410,96 +412,96 @@ type RobotAccountStatus struct {
 
 // +kubebuilder:object:root=true
 type ForgejoRobotAccountList struct {
-	metav1.TypeMeta `json:",inline"`
-	metav1.ListMeta `json:"metadata,omitempty"`
+	metav1.TypeMeta `                      json:",inline"`
+	metav1.ListMeta `                      json:"metadata,omitempty"`
 	Items           []ForgejoRobotAccount `json:"items"`
 }
 
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
 type ForgejoAccessToken struct {
-	metav1.TypeMeta   `json:",inline"`
-	metav1.ObjectMeta `json:"metadata,omitempty"`
+	metav1.TypeMeta   `                json:",inline"`
+	metav1.ObjectMeta `                json:"metadata,omitempty"`
 	Spec              AccessTokenSpec `json:"spec"`
 	Status            CommonStatus    `json:"status,omitempty"`
 }
 
 // +kubebuilder:object:root=true
 type ForgejoAccessTokenList struct {
-	metav1.TypeMeta `json:",inline"`
-	metav1.ListMeta `json:"metadata,omitempty"`
+	metav1.TypeMeta `                     json:",inline"`
+	metav1.ListMeta `                     json:"metadata,omitempty"`
 	Items           []ForgejoAccessToken `json:"items"`
 }
 
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
 type ForgejoRepository struct {
-	metav1.TypeMeta   `json:",inline"`
-	metav1.ObjectMeta `json:"metadata,omitempty"`
+	metav1.TypeMeta   `               json:",inline"`
+	metav1.ObjectMeta `               json:"metadata,omitempty"`
 	Spec              RepositorySpec `json:"spec"`
 	Status            CommonStatus   `json:"status,omitempty"`
 }
 
 // +kubebuilder:object:root=true
 type ForgejoRepositoryList struct {
-	metav1.TypeMeta `json:",inline"`
-	metav1.ListMeta `json:"metadata,omitempty"`
+	metav1.TypeMeta `                    json:",inline"`
+	metav1.ListMeta `                    json:"metadata,omitempty"`
 	Items           []ForgejoRepository `json:"items"`
 }
 
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
 type ForgejoCollaborator struct {
-	metav1.TypeMeta   `json:",inline"`
-	metav1.ObjectMeta `json:"metadata,omitempty"`
+	metav1.TypeMeta   `                 json:",inline"`
+	metav1.ObjectMeta `                 json:"metadata,omitempty"`
 	Spec              CollaboratorSpec `json:"spec"`
 	Status            CommonStatus     `json:"status,omitempty"`
 }
 
 // +kubebuilder:object:root=true
 type ForgejoCollaboratorList struct {
-	metav1.TypeMeta `json:",inline"`
-	metav1.ListMeta `json:"metadata,omitempty"`
+	metav1.TypeMeta `                      json:",inline"`
+	metav1.ListMeta `                      json:"metadata,omitempty"`
 	Items           []ForgejoCollaborator `json:"items"`
 }
 
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
 type ForgejoDeployKey struct {
-	metav1.TypeMeta   `json:",inline"`
-	metav1.ObjectMeta `json:"metadata,omitempty"`
+	metav1.TypeMeta   `              json:",inline"`
+	metav1.ObjectMeta `              json:"metadata,omitempty"`
 	Spec              DeployKeySpec `json:"spec"`
 	Status            CommonStatus  `json:"status,omitempty"`
 }
 
 // +kubebuilder:object:root=true
 type ForgejoDeployKeyList struct {
-	metav1.TypeMeta `json:",inline"`
-	metav1.ListMeta `json:"metadata,omitempty"`
+	metav1.TypeMeta `                   json:",inline"`
+	metav1.ListMeta `                   json:"metadata,omitempty"`
 	Items           []ForgejoDeployKey `json:"items"`
 }
 
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
 type ForgejoWebhook struct {
-	metav1.TypeMeta   `json:",inline"`
-	metav1.ObjectMeta `json:"metadata,omitempty"`
+	metav1.TypeMeta   `             json:",inline"`
+	metav1.ObjectMeta `             json:"metadata,omitempty"`
 	Spec              WebhookSpec  `json:"spec"`
 	Status            CommonStatus `json:"status,omitempty"`
 }
 
 // +kubebuilder:object:root=true
 type ForgejoWebhookList struct {
-	metav1.TypeMeta `json:",inline"`
-	metav1.ListMeta `json:"metadata,omitempty"`
+	metav1.TypeMeta `                 json:",inline"`
+	metav1.ListMeta `                 json:"metadata,omitempty"`
 	Items           []ForgejoWebhook `json:"items"`
 }
 
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
 type ForgejoPushMirror struct {
-	metav1.TypeMeta   `json:",inline"`
-	metav1.ObjectMeta `json:"metadata,omitempty"`
+	metav1.TypeMeta   `                 json:",inline"`
+	metav1.ObjectMeta `                 json:"metadata,omitempty"`
 	Spec              PushMirrorSpec   `json:"spec"`
 	Status            PushMirrorStatus `json:"status,omitempty"`
 }
@@ -518,68 +520,90 @@ type PushMirrorStatus struct {
 
 // +kubebuilder:object:root=true
 type ForgejoPushMirrorList struct {
-	metav1.TypeMeta `json:",inline"`
-	metav1.ListMeta `json:"metadata,omitempty"`
+	metav1.TypeMeta `                    json:",inline"`
+	metav1.ListMeta `                    json:"metadata,omitempty"`
 	Items           []ForgejoPushMirror `json:"items"`
 }
 
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
 type ForgejoBranchProtection struct {
-	metav1.TypeMeta   `json:",inline"`
-	metav1.ObjectMeta `json:"metadata,omitempty"`
+	metav1.TypeMeta   `                     json:",inline"`
+	metav1.ObjectMeta `                     json:"metadata,omitempty"`
 	Spec              BranchProtectionSpec `json:"spec"`
 	Status            CommonStatus         `json:"status,omitempty"`
 }
 
 // +kubebuilder:object:root=true
 type ForgejoBranchProtectionList struct {
-	metav1.TypeMeta `json:",inline"`
-	metav1.ListMeta `json:"metadata,omitempty"`
+	metav1.TypeMeta `                          json:",inline"`
+	metav1.ListMeta `                          json:"metadata,omitempty"`
 	Items           []ForgejoBranchProtection `json:"items"`
 }
 
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
 type ForgejoTagProtection struct {
-	metav1.TypeMeta   `json:",inline"`
-	metav1.ObjectMeta `json:"metadata,omitempty"`
+	metav1.TypeMeta   `                  json:",inline"`
+	metav1.ObjectMeta `                  json:"metadata,omitempty"`
 	Spec              TagProtectionSpec `json:"spec"`
 	Status            CommonStatus      `json:"status,omitempty"`
 }
 
 // +kubebuilder:object:root=true
 type ForgejoTagProtectionList struct {
-	metav1.TypeMeta `json:",inline"`
-	metav1.ListMeta `json:"metadata,omitempty"`
+	metav1.TypeMeta `                       json:",inline"`
+	metav1.ListMeta `                       json:"metadata,omitempty"`
 	Items           []ForgejoTagProtection `json:"items"`
 }
 
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
 type ForgejoLabel struct {
-	metav1.TypeMeta   `json:",inline"`
-	metav1.ObjectMeta `json:"metadata,omitempty"`
+	metav1.TypeMeta   `             json:",inline"`
+	metav1.ObjectMeta `             json:"metadata,omitempty"`
 	Spec              LabelSpec    `json:"spec"`
 	Status            CommonStatus `json:"status,omitempty"`
 }
 
 // +kubebuilder:object:root=true
 type ForgejoLabelList struct {
-	metav1.TypeMeta `json:",inline"`
-	metav1.ListMeta `json:"metadata,omitempty"`
+	metav1.TypeMeta `               json:",inline"`
+	metav1.ListMeta `               json:"metadata,omitempty"`
 	Items           []ForgejoLabel `json:"items"`
 }
 
 func init() {
 	SchemeBuilder.Register(
-		&ForgejoGPGKey{}, &ForgejoGPGKeyList{},
-		&ForgejoProvider{}, &ForgejoProviderList{}, &ForgejoOrganization{}, &ForgejoOrganizationList{},
-		&ForgejoTeam{}, &ForgejoTeamList{}, &ForgejoMembership{}, &ForgejoMembershipList{},
-		&ForgejoRobotAccount{}, &ForgejoRobotAccountList{}, &ForgejoAccessToken{}, &ForgejoAccessTokenList{},
-		&ForgejoRepository{}, &ForgejoRepositoryList{}, &ForgejoCollaborator{}, &ForgejoCollaboratorList{},
-		&ForgejoDeployKey{}, &ForgejoDeployKeyList{}, &ForgejoWebhook{}, &ForgejoWebhookList{},
-		&ForgejoPushMirror{}, &ForgejoPushMirrorList{}, &ForgejoBranchProtection{}, &ForgejoBranchProtectionList{},
-		&ForgejoTagProtection{}, &ForgejoTagProtectionList{}, &ForgejoLabel{}, &ForgejoLabelList{},
+		&ForgejoGPGKey{},
+		&ForgejoGPGKeyList{},
+		&ForgejoProvider{},
+		&ForgejoProviderList{},
+		&ForgejoOrganization{},
+		&ForgejoOrganizationList{},
+		&ForgejoTeam{},
+		&ForgejoTeamList{},
+		&ForgejoMembership{},
+		&ForgejoMembershipList{},
+		&ForgejoRobotAccount{},
+		&ForgejoRobotAccountList{},
+		&ForgejoAccessToken{},
+		&ForgejoAccessTokenList{},
+		&ForgejoRepository{},
+		&ForgejoRepositoryList{},
+		&ForgejoCollaborator{},
+		&ForgejoCollaboratorList{},
+		&ForgejoDeployKey{},
+		&ForgejoDeployKeyList{},
+		&ForgejoWebhook{},
+		&ForgejoWebhookList{},
+		&ForgejoPushMirror{},
+		&ForgejoPushMirrorList{},
+		&ForgejoBranchProtection{},
+		&ForgejoBranchProtectionList{},
+		&ForgejoTagProtection{},
+		&ForgejoTagProtectionList{},
+		&ForgejoLabel{},
+		&ForgejoLabelList{},
 	)
 }

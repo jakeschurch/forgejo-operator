@@ -141,6 +141,9 @@ spec:
                   type: string
                 type: array
               visibility:
+                enum:
+                - public
+                - private
                 type: string
               website:
                 description: Website sets the repository homepage. An empty value

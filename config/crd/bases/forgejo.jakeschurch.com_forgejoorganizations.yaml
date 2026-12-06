@@ -61,6 +61,10 @@ spec:
               prune:
                 type: boolean
               visibility:
+                enum:
+                - public
+                - limited
+                - private
                 type: string
             required:
             - name

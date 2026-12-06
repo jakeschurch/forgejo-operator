@@ -36,6 +36,10 @@ without it is never overwritten (the CR reports `SecretNotOwned`) and never dele
 `ForgejoProvider.spec.requestTimeout` is a Go duration the apiserver validates
 (at most `5m`; unset or `0s` means 15s).
 
+`visibility` is an enum: `public` or `private` on a repository, and also `limited`
+on an organization. Other spellings (`Private`) are rejected rather than treated as
+public.
+
 Status exposes remote ID, observed generation, generated Secret references,
 last reconciliation time, and `Ready`, `Synced`, and `Degraded` conditions.
 `status.remoteID` is recorded as soon as the remote object is known to exist,

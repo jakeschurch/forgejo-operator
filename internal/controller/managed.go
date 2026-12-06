@@ -111,18 +111,19 @@ func (r *managedReconciler) deleteRemoteAndSecrets(
 	object client.Object,
 	status *forgev1.CommonStatus,
 ) error {
+	// An orphaned robot user keeps working, so it keeps its password too.
+	if keepsRobotUser(ctx, object) {
+		return nil
+	}
+
 	err := r.deleteRemote(ctx, api, object, status.RemoteID)
 	if err != nil {
 		return err
 	}
 
 	for _, ref := range status.GeneratedSecrets {
-		secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
-			Name: ref.Name, Namespace: object.GetNamespace(),
-		}}
-
-		err := r.Delete(ctx, secret)
-		if err != nil && !apierrors.IsNotFound(err) {
+		err := r.deleteOwnedSecret(ctx, object.GetNamespace(), ref.Name)
+		if err != nil {
 			return err
 		}
 	}

@@ -324,8 +324,7 @@ func (r *managedReconciler) reconcile(ctx context.Context, api *forgeapi.Client,
 			ID   int64  `json:"id"`
 			SHA1 string `json:"sha1"`
 		}
-		path := "users/" + esc(v.Spec.Username) + "/tokens"
-		if err := api.DoBasic(ctx, http.MethodPost, path, v.Spec.Username, password, map[string]any{"name": v.Spec.Name, "scopes": v.Spec.Scopes}, &created); err != nil {
+		if err := mintRobotToken(ctx, api, v, password, &created); err != nil {
 			return "", err
 		}
 		secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: v.Namespace, Annotations: map[string]string{credentials.RotationNonceAnnotation: v.Spec.RotationNonce}}, Type: corev1.SecretTypeOpaque, Data: map[string][]byte{"token": []byte(created.SHA1)}}

@@ -388,6 +388,9 @@ The same endpoints authenticate as the robot, with the password Secret of the
 too. A rotation or `deletionPolicy: Delete` revokes the robot's token named
 `spec.name`, since the operator owns that account. The name is resolved to an id by
 listing the account's tokens, because Forgejo reads a numeric path segment as an id.
+If the name is already used but no Secret holds that token's value (the Secret was
+deleted, or a mint response was lost), Forgejo's 400 is answered by revoking that
+token and minting once more. The API client never retries a `POST`.
 
 `deletionPolicy: Delete` needs that password to be available. If the account no
 longer exists its tokens are gone and deletion succeeds. Otherwise, without a usable

@@ -1974,6 +1974,28 @@ func TestRobotAccessTokenFirstMintRevokesNothing(t *testing.T) {
 	}
 }
 
+// The token's Secret is gone (deleted, or the mint response was lost) but the
+// token still holds its name in Forgejo: revoke it by name and mint again.
+func TestRobotAccessTokenNameTakenWithoutSecretIsRecovered_K10(t *testing.T) {
+	mints := 0
+	r, api, requests := robotHarness(t, func(req *http.Request) int {
+		if req.Method == http.MethodPost {
+			if mints++; mints == 1 {
+				return http.StatusBadRequest
+			}
+		}
+
+		return 0
+	}, robotObjects()...)
+
+	id, err := r.reconcile(context.Background(), api, robotToken("ci/5"))
+	if err != nil || id != "8" {
+		t.Fatalf("id=%q err=%v", id, err)
+	}
+
+	requireRequests(t, requests, robotMint, robotList, robotRevoke, robotMint)
+}
+
 func TestRobotAccessTokenRevokedWhenItCannotBeStored(t *testing.T) {
 	r, api, requests := robotHarness(t, nil, robotObjects()...)
 	r.Client = failingSecretWrites{r.Client}

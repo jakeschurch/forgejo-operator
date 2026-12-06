@@ -108,3 +108,47 @@ func (r *managedReconciler) deleteRobotAccessToken(ctx context.Context, api *for
 	}
 	return fmt.Errorf("revoke robot token, which needs the robot's password (set deletionPolicy Orphan to keep the token instead): %w", err)
 }
+
+// mintRobotToken creates the CR's token. Forgejo answers 400 when the name is
+// already used; reaching here means no Secret holds that token's value (it was
+// deleted, or a mint response was lost), so it is unusable: revoke it by name
+// and mint once more.
+func mintRobotToken(
+	ctx context.Context,
+	api *forgeapi.Client,
+	v *forgev1.ForgejoAccessToken,
+	password string,
+	created any,
+) error {
+	user, name := v.Spec.Username, v.Spec.Name
+	path := "users/" + esc(user) + "/tokens"
+	payload := map[string]any{"name": name, "scopes": v.Spec.Scopes}
+	mint := func() error {
+		return api.DoBasic(
+			ctx, http.MethodPost, path, user, password, payload, created,
+		)
+	}
+	err := mint()
+
+	var apiErr *forgeapi.APIError
+
+	if !errors.As(err, &apiErr) ||
+		apiErr.StatusCode != http.StatusBadRequest {
+		return err
+	}
+
+	id, findErr := findRobotToken(ctx, api, user, password, name)
+	if findErr != nil || id == 0 {
+		// Not a name collision (or it cannot be confirmed): report the 400.
+		return err
+	}
+
+	err = revokeAccessToken(
+		ctx, api, v, user, password, strconv.FormatInt(id, 10),
+	)
+	if err != nil {
+		return fmt.Errorf("revoke unstored token holding the name: %w", err)
+	}
+
+	return mint()
+}

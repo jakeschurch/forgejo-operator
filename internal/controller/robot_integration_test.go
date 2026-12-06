@@ -107,3 +107,36 @@ func TestIntegrationRobotPasswordRotationReachesForgejo_K9(t *testing.T) {
 		)
 	}
 }
+
+// Forgejo answers 400 to a token name already in use. With the token's Secret
+// gone that name used to block every later mint forever.
+func TestIntegrationRobotTokenSecretDeletedIsReminted_K10(t *testing.T) {
+	f := startForgejo(t)
+	h := newOperatorHarness(t, f)
+	ctx := context.Background()
+
+	h.createRobot("ci-lost", forgev1.DeletionPolicyOrphan)
+	h.createToken(&forgev1.ForgejoAccessToken{
+		ObjectMeta: metav1.ObjectMeta{Name: "lost"},
+		Spec: forgev1.AccessTokenSpec{
+			Username: "ci-lost", Name: "reader", SecretName: "lost-token",
+		},
+	})
+	h.reconcileToken("lost")
+
+	old := h.secretToken("lost-token")
+
+	err := h.kube.Delete(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
+		Name: "lost-token", Namespace: integrationNamespace,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	h.reconcileToken("lost")
+	h.requireReady("lost")
+
+	next := h.secretToken("lost-token")
+	h.requireToken(next, "ci-lost")
+	h.requireRevoked(old)
+}

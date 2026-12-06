@@ -69,13 +69,18 @@ spec:
         - ci/margo/**
       template: generate-drift
       params:
-        # The checkout may be shallow: fetch the default branch to diff against.
-        # Only lines changed since origin/main are gated; bin/ is gitignored.
+        # The checkout may be shallow: fetch the default branch, and deepen
+        # HEAD until the merge-base is reachable. Only lines changed since the
+        # merge-base are gated (origin/main if it cannot be found); bin/ is
+        # gitignored.
         command: >-
           { git rev-parse -q --verify origin/main >/dev/null ||
           git fetch --no-tags --depth=500 origin main:refs/remotes/origin/main; } &&
+          { git merge-base HEAD origin/main >/dev/null 2>&1 ||
+          git fetch --no-tags --deepen=500 origin || true; } &&
           CGO_ENABLED=0 go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0 custom &&
-          CGO_ENABLED=0 ./bin/golangci-lint-custom run --new-from-rev=origin/main ./...
+          CGO_ENABLED=0 ./bin/golangci-lint-custom run
+          --new-from-rev="$(git merge-base HEAD origin/main 2>/dev/null || echo origin/main)" ./...
     - name: helm:chart
       paths:
         - charts/forgejo-operator/**

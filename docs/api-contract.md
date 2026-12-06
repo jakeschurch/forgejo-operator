@@ -382,7 +382,13 @@ Whenever that Secret is regenerated (a `rotationNonce` change, or the Secret was
 deleted) the new password is pushed with `PATCH admin/users/{username}`; the
 Secret's `forgejo.jakeschurch.com/password-applied` annotation records the
 password Forgejo holds, so an applied password costs no request. A site
-administrator's password is never changed.
+administrator's password is never changed: a site administrator is never adopted
+(`Ready=False`, reason `AdoptionRefused`).
+
+An existing non-administrator user is adopted, but only a user the operator
+created (`status.createdUser`) is deleted under `deletionPolicy: Delete`. Deleting
+the CR of an adopted user, or of a robot created before provenance was recorded,
+releases the finalizer and orphans the user.
 
 ## Access tokens for robots
 

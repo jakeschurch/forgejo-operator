@@ -7,6 +7,8 @@ import (
 
 	forgev1 "github.com/jakeschurch/forgejo-operator/api/v1alpha1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -139,4 +141,136 @@ func TestIntegrationRobotTokenSecretDeletedIsReminted_K10(t *testing.T) {
 	next := h.secretToken("lost-token")
 	h.requireToken(next, "ci-lost")
 	h.requireRevoked(old)
+}
+
+func (h *operatorHarness) deleteRobot(name string) {
+	h.t.Helper()
+
+	ctx := context.Background()
+	key := client.ObjectKey{Namespace: integrationNamespace, Name: name}
+
+	var robot forgev1.ForgejoRobotAccount
+
+	if err := h.kube.Get(ctx, key, &robot); err != nil {
+		h.t.Fatal(err)
+	}
+
+	if err := h.kube.Delete(ctx, &robot); err != nil {
+		h.t.Fatal(err)
+	}
+
+	h.reconcileRobot(name)
+
+	if err := h.kube.Get(ctx, key, &robot); !apierrors.IsNotFound(err) {
+		h.t.Fatalf("robot %s was not finalized: %v", name, err)
+	}
+}
+
+func (f *forgejoInstance) userExists(t *testing.T, username string) bool {
+	t.Helper()
+
+	err := f.client(t, f.providerToken).
+		Do(context.Background(), http.MethodGet, "users/"+username, nil, nil)
+	if err == nil {
+		return true
+	}
+
+	if apiStatus(t, err) != http.StatusNotFound {
+		t.Fatal(err)
+	}
+
+	return false
+}
+
+// A robot CR may only delete a user the operator created; an existing user is
+// adopted with Orphan semantics, and a site administrator is not adopted.
+func TestIntegrationRobotAdoptionAndDeletion_K12(t *testing.T) {
+	f := startForgejo(t)
+	ctx := context.Background()
+
+	t.Run("site administrator is refused", func(t *testing.T) {
+		h := newOperatorHarness(t, f)
+		f.createUser(t, "boss", "--admin")
+
+		robot := &forgev1.ForgejoRobotAccount{
+			ObjectMeta: metav1.ObjectMeta{
+				Name: "boss", Namespace: integrationNamespace,
+			},
+			Spec: forgev1.RobotAccountSpec{
+				CommonSpec: forgev1.CommonSpec{
+					ProviderRef:    "default",
+					DeletionPolicy: forgev1.DeletionPolicyDelete,
+				},
+				Username: "boss",
+			},
+		}
+		if err := h.kube.Create(ctx, robot); err != nil {
+			t.Fatal(err)
+		}
+
+		h.reconcileRobot("boss")
+
+		if err := h.kube.Get(
+			ctx,
+			client.ObjectKeyFromObject(robot),
+			robot,
+		); err != nil {
+			t.Fatal(err)
+		}
+
+		ready := meta.FindStatusCondition(robot.Status.Conditions, "Ready")
+		if ready == nil || ready.Reason != "AdoptionRefused" {
+			t.Fatalf("ready=%+v", ready)
+		}
+
+		h.deleteRobot("boss")
+
+		if !f.userExists(t, "boss") {
+			t.Fatal("site administrator was deleted")
+		}
+
+		err := f.client(t, "").DoBasic(ctx, http.MethodGet, "user", "boss",
+			integrationPassword, nil, nil)
+		if err != nil {
+			t.Fatalf("administrator password changed: %v", err)
+		}
+	})
+
+	t.Run("adopted user is orphaned on Delete", func(t *testing.T) {
+		h := newOperatorHarness(t, f)
+		f.createUser(t, "alice")
+		h.createRobot("alice", forgev1.DeletionPolicyDelete)
+		h.deleteRobot("alice")
+
+		if !f.userExists(t, "alice") {
+			t.Fatal("adopted user was deleted")
+		}
+	})
+
+	t.Run("created user is deleted, also after a rotation", func(t *testing.T) {
+		h := newOperatorHarness(t, f)
+		h.createRobot("ci-made", forgev1.DeletionPolicyDelete)
+
+		var robot forgev1.ForgejoRobotAccount
+
+		key := client.ObjectKey{
+			Namespace: integrationNamespace,
+			Name:      "ci-made",
+		}
+		if err := h.kube.Get(ctx, key, &robot); err != nil {
+			t.Fatal(err)
+		}
+
+		robot.Spec.RotationNonce = "2"
+		if err := h.kube.Update(ctx, &robot); err != nil {
+			t.Fatal(err)
+		}
+
+		h.reconcileRobot("ci-made")
+		h.deleteRobot("ci-made")
+
+		if f.userExists(t, "ci-made") {
+			t.Fatal("operator-created user survived Delete")
+		}
+	})
 }

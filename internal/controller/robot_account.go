@@ -8,6 +8,8 @@ import (
 
 	forgev1 "github.com/jakeschurch/forgejo-operator/api/v1alpha1"
 	forgeapi "github.com/jakeschurch/forgejo-operator/internal/forgejo"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/log"
 )
 
 // passwordAppliedAnnotation records, on the password Secret, a hash of the
@@ -52,6 +54,9 @@ func (r *managedReconciler) reconcileRobotAccount(
 		&remote,
 	)
 	switch {
+	case err == nil && remote.IsAdmin:
+		return "", &adoptionRefusedError{username: v.Spec.Username}
+
 	case isNotFound(err):
 		err = api.Do(
 			ctx,
@@ -66,10 +71,10 @@ func (r *managedReconciler) reconcileRobotAccount(
 			},
 			&remote,
 		)
+		v.Status.CreatedUser = err == nil
 
-	case err != nil, remote.IsAdmin:
-		// Never reset a site administrator's password.
-		return strconv.FormatInt(remote.ID, 10), err
+	case err != nil:
+		return "", err
 
 	case secret.Annotations[passwordAppliedAnnotation] == pushMirrorCredentialHash(v.Spec.Username, password):
 		return strconv.FormatInt(remote.ID, 10), nil
@@ -102,4 +107,36 @@ func (r *managedReconciler) reconcileRobotAccount(
 	}
 
 	return strconv.FormatInt(remote.ID, 10), nil
+}
+
+// adoptionRefusedError keeps a robot CR off a site administrator: adopting one
+// would let the operator reset an administrator's password.
+type adoptionRefusedError struct{ username string }
+
+func (e *adoptionRefusedError) Error() string {
+	return fmt.Sprintf(
+		"user %q is a site administrator; a robot account never adopts one",
+		e.username,
+	)
+}
+
+func (e *adoptionRefusedError) ConditionReason() string {
+	return "AdoptionRefused"
+}
+
+// keepsRobotUser reports whether deleting this robot CR must leave its Forgejo
+// user alone: only a user the operator created is deleted. Robots created
+// before this was recorded have no provenance and are orphaned, never deleted.
+func keepsRobotUser(ctx context.Context, object client.Object) bool {
+	robot, ok := object.(*forgev1.ForgejoRobotAccount)
+	if !ok || robot.Status.CreatedUser {
+		return false
+	}
+
+	log.FromContext(ctx).Info(
+		"orphaning Forgejo user: the operator did not create it",
+		"username", robot.Spec.Username,
+	)
+
+	return true
 }

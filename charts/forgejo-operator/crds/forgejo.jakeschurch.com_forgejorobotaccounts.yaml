@@ -127,6 +127,11 @@ spec:
                   - type
                   type: object
                 type: array
+              createdUser:
+                description: |-
+                  CreatedUser is true when the operator created the Forgejo user. Only such
+                  a user is deleted under deletionPolicy Delete; an adopted one is orphaned.
+                type: boolean
               generatedSecrets:
                 items:
                   description: |-

@@ -382,8 +382,16 @@ type ForgejoMembershipList struct {
 type ForgejoRobotAccount struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
-	Spec              RobotAccountSpec `json:"spec"`
-	Status            CommonStatus     `json:"status,omitempty"`
+	Spec              RobotAccountSpec   `json:"spec"`
+	Status            RobotAccountStatus `json:"status,omitempty"`
+}
+
+type RobotAccountStatus struct {
+	CommonStatus `json:",inline"`
+	// CreatedUser is true when the operator created the Forgejo user. Only such
+	// a user is deleted under deletionPolicy Delete; an adopted one is orphaned.
+	// +optional
+	CreatedUser bool `json:"createdUser,omitempty"`
 }
 
 // +kubebuilder:object:root=true

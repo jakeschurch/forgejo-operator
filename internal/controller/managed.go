@@ -137,7 +137,8 @@ func managedFields(object client.Object) (*forgev1.CommonSpec, *forgev1.CommonSt
 	case *forgev1.ForgejoMembership:
 		return &v.Spec.CommonSpec, &v.Status
 	case *forgev1.ForgejoRobotAccount:
-		return &v.Spec.CommonSpec, &v.Status
+		return &v.Spec.CommonSpec, &v.Status.CommonStatus
+
 	case *forgev1.ForgejoAccessToken:
 		return &v.Spec.CommonSpec, &v.Status
 	case *forgev1.ForgejoCollaborator:
@@ -503,6 +504,11 @@ func (r *managedReconciler) deleteRemote(ctx context.Context, api *forgeapi.Clie
 		}
 		return r.deleteRobotAccessToken(ctx, api, token)
 	}
+
+	if keepsRobotUser(ctx, object) {
+		return nil
+	}
+
 	var path string
 	switch v := object.(type) {
 	case *forgev1.ForgejoTeam:

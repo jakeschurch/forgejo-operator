@@ -22,8 +22,9 @@ Two CRs of one kind that declare the same remote object do not both manage it,
 in any namespace. The remote object is identified by the provider's `spec.url`
 (scheme and host lowercased, trailing slash dropped) plus the natural key, so
 two providers pointing at one instance share claims and the provider's name
-does not matter. The oldest live claim (`creationTimestamp`, then namespace and
-name) reconciles; newer claims report `Ready=False` ("already claimed by")
+does not matter. A claim that has recorded `status.remoteID` outranks one that
+never reconciled; among those, the oldest live claim (`creationTimestamp`, then
+namespace and name) reconciles; newer claims report `Ready=False` ("already claimed by")
 until it goes. Only a live peer counts: one that is not terminating, whose
 provider can be read and authorizes it (`allowedNamespaces`, or for
 `ForgejoSSHKey` the `sshKeys` policy). A `Delete` CR being deleted while such a
@@ -31,6 +32,9 @@ peer still declares its remote object releases its finalizer **without**
 deleting it, because the peer will adopt it. A peer that can never act (unreadable
 or unauthorized provider) neither wins a claim nor blocks a delete or an SSH
 key revocation. This makes a GitOps rename (new CR created, old one pruned) safe.
+One Forgejo instance reachable under two URLs (for example the in-cluster Service
+and the public host) is two identities to this check and is not detected: point
+every provider for one instance at the same `spec.url`.
 Generated values are stable and rotate only when `rotationNonce` changes.
 Every generated Secret carries the `forgejo.jakeschurch.com/rotation-nonce`
 annotation, which marks it as the operator's: an existing Secret of the same name

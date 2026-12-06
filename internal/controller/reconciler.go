@@ -30,9 +30,9 @@ type Reconciler struct {
 	Transport http.RoundTripper
 }
 
-// ensureUniqueOwner fences the remote object to one CR cluster-wide. The
-// oldest live claim (creationTimestamp, then namespace and name) wins; newer
-// claims wait. Only the winner reconciles, so only it records a remote ID.
+// ensureUniqueOwner fences the remote object to one CR cluster-wide. A claim
+// with a recorded remote ID wins over one without; then the oldest live claim
+// (creationTimestamp, then namespace and name) wins; the others wait. Only the winner reconciles, so only it records a remote ID.
 // Only peers that can act (their provider is readable and authorizes them)
 // are counted at all.
 func (r *Reconciler) ensureUniqueOwner(
@@ -204,8 +204,14 @@ func providerRefOf(object client.Object) types.NamespacedName {
 }
 
 // outranks reports whether a's claim precedes b's: deterministic, so exactly
-// one of two duplicates proceeds.
+// one of two duplicates proceeds. A claimant that has reconciled (recorded a
+// remote ID) outranks one that never has, so an old CR that cannot act (a
+// junk token on the right URL) cannot squat the name.
 func outranks(a, b client.Object) bool {
+	if ar, br := remoteIDOf(a) != "", remoteIDOf(b) != ""; ar != br {
+		return ar
+	}
+
 	at, bt := a.GetCreationTimestamp(), b.GetCreationTimestamp()
 	if !at.Equal(&bt) {
 		return at.Before(&bt)
@@ -216,6 +222,28 @@ func outranks(a, b client.Object) bool {
 	}
 
 	return a.GetName() < b.GetName()
+}
+
+// remoteIDOf returns object's status.remoteID.
+func remoteIDOf(object client.Object) string {
+	_, status := managedFields(object)
+
+	switch v := object.(type) {
+	case *forgev1.ForgejoOrganization:
+		status = &v.Status
+
+	case *forgev1.ForgejoRepository:
+		status = &v.Status
+
+	case *forgev1.ForgejoSSHKey:
+		status = &v.Status.CommonStatus
+	}
+
+	if status == nil {
+		return ""
+	}
+
+	return status.RemoteID
 }
 
 func listFor(object client.Object) client.ObjectList {

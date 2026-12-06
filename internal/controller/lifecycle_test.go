@@ -795,6 +795,26 @@ func TestClaimSpansNamespacesOnProviderURL_K4(t *testing.T) {
 	}
 }
 
+// K3: a claimant that never reconciled (no status.remoteID) cannot displace
+// one that has, however old: a tenant's provider with a junk token pointed at
+// the real URL must not squat a name a legit team declares later.
+func TestClaimPrefersRecordedRemoteID_K3(t *testing.T) {
+	now := time.Now()
+
+	objects := append(
+		lifecycleProvider("evil", "http://forgejo.invalid"),
+		lifecycleProvider("forgejo", "http://forgejo.invalid")...)
+	squatter := claimRepo("evil", "repo-x", "", now.Add(-time.Hour))
+	legit := claimRepo("forgejo", "repo-x", "", now)
+	legit.Status.RemoteID = "5"
+	kube := lifecycleKube(append(objects, squatter, legit)...)
+
+	ready := reconcileReady(t, kube, squatter, legit)
+	if !ready["forgejo/repo-x"] || ready["evil/repo-x"] {
+		t.Fatalf("ready=%v, want only forgejo/repo-x", ready)
+	}
+}
+
 // K4: the same remote name on two different Forgejo instances is no conflict,
 // even with the same providerRef name.
 func TestClaimDistinguishesProviderURLs_K4(t *testing.T) {

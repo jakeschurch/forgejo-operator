@@ -810,3 +810,58 @@ func TestClaimDistinguishesProviderURLs_K4(t *testing.T) {
 		t.Fatalf("ready=%v, want both", ready)
 	}
 }
+
+// K8: a team created on a pass whose repo PUT then fails must still record
+// its id, or a Delete-policy deletion orphans the team and its grants.
+func TestTeamRecordsIDWhenRepoGrantFails_K8(t *testing.T) {
+	team := &forgev1.ForgejoTeam{
+		ObjectMeta: metav1.ObjectMeta{Name: "x", Namespace: "forgejo"},
+		Spec: forgev1.TeamSpec{
+			CommonSpec: forgev1.CommonSpec{
+				ProviderRef:    "code",
+				DeletionPolicy: forgev1.DeletionPolicyDelete,
+			},
+			Organization: "acme",
+			Name:         "devs",
+			Repositories: []string{"app"},
+		},
+	}
+	kube := lifecycleKube(
+		append(lifecycleProvider("forgejo", "http://forgejo.invalid"), team)...)
+	transport, requests := recordingForgejo(
+		func(method, _ string) (int, string) {
+			switch method {
+			case http.MethodGet:
+				return http.StatusOK, `{"data":[]}`
+
+			case http.MethodPost:
+				return http.StatusCreated, `{"id":42}`
+
+			case http.MethodPut:
+				return http.StatusNotFound, `{"message":"repo not created yet"}`
+
+			default:
+				return http.StatusNoContent, ""
+			}
+		},
+	)
+	r := &managedReconciler{
+		Reconciler: Reconciler{Client: kube, Transport: transport},
+		newObject:  func() client.Object { return &forgev1.ForgejoTeam{} },
+	}
+	ctx := context.Background()
+
+	if _, err := r.Reconcile(ctx, lifecycleRequest); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := kube.Delete(ctx, storedObject(t, kube, team)); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := r.Reconcile(ctx, lifecycleRequest); err != nil {
+		t.Fatal(err)
+	}
+
+	requireRequested(t, *requests, "DELETE teams/42")
+}

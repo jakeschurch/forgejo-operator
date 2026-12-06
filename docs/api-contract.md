@@ -31,6 +31,8 @@ Generated values are stable and rotate only when `rotationNonce` changes.
 
 Status exposes remote ID, observed generation, generated Secret references,
 last reconciliation time, and `Ready`, `Synced`, and `Degraded` conditions.
+`status.remoteID` is recorded as soon as the remote object is known to exist,
+even when a later step of the same pass fails, because deletion is gated on it.
 Credentials are never copied to specs, status, events, or logs.
 
 The operator watches all namespaces, but all Secret references are resolved in

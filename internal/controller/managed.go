@@ -81,7 +81,13 @@ func (r *managedReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 		}
 		var id string
 		id, err = r.reconcile(ctx, api, object)
-		if err == nil && id != "" {
+		// Record the id as soon as the remote object exists, even on a failed
+		// pass: deletion is gated on it. On failure only a positive numeric
+		// id proves that; arms also return names, or "0" for a failed create.
+		numeric, _ := strconv.ParseInt(id, 10, 64)
+		isRecorded := err == nil && id != ""
+
+		if isRecorded || numeric > 0 {
 			status.RemoteID = id
 			status.GeneratedSecrets = generatedSecretRefs(object)
 		}
@@ -262,11 +268,12 @@ func (r *managedReconciler) reconcile(ctx context.Context, api *forgeapi.Client,
 			}
 			id = created.ID
 		} else if err := api.Do(ctx, http.MethodPatch, "teams/"+strconv.FormatInt(id, 10), payload, nil); err != nil {
-			return "", err
+			return strconv.FormatInt(id, 10), err
 		}
 		for _, repo := range v.Spec.Repositories {
 			if err := api.Do(ctx, http.MethodPut, fmt.Sprintf("teams/%d/repos/%s/%s", id, esc(v.Spec.Organization), esc(repo)), nil, nil); err != nil {
-				return "", err
+				// The team exists: report its id so deletion can find it.
+				return strconv.FormatInt(id, 10), err
 			}
 		}
 		return strconv.FormatInt(id, 10), nil

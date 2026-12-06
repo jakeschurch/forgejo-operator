@@ -129,6 +129,9 @@ spec:
               rule: has(self.interval) == has(oldSelf.interval) && (!has(self.interval)
                 || self.interval == oldSelf.interval) && (has(self.syncOnCommit) &&
                 self.syncOnCommit) == (has(oldSelf.syncOnCommit) && oldSelf.syncOnCommit)
+            - message: providerNamespace is immutable
+              rule: has(self.providerNamespace) == has(oldSelf.providerNamespace)
+                && (!has(self.providerNamespace) || self.providerNamespace == oldSelf.providerNamespace)
           status:
             description: |-
               PushMirrorStatus is CommonStatus plus the fingerprint of the credential the

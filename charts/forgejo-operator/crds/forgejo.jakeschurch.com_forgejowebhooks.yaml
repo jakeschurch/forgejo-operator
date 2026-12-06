@@ -101,7 +101,11 @@ spec:
             x-kubernetes-validations:
             - message: remote identity fields are immutable
               rule: self.providerRef == oldSelf.providerRef && self.owner == oldSelf.owner
-                && self.repository == oldSelf.repository && self.url == oldSelf.url
+                && has(self.repository) == has(oldSelf.repository) && (!has(self.repository)
+                || self.repository == oldSelf.repository) && self.url == oldSelf.url
+            - message: providerNamespace is immutable
+              rule: has(self.providerNamespace) == has(oldSelf.providerNamespace)
+                && (!has(self.providerNamespace) || self.providerNamespace == oldSelf.providerNamespace)
           status:
             properties:
               conditions:

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -16,32 +17,45 @@ import (
 // OpenAPI/CEL validation the apiserver enforces and fake clients cannot.
 func startSchemaEnv(t *testing.T) client.Client {
 	t.Helper()
+
 	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
 		t.Skip("KUBEBUILDER_ASSETS is not set")
 	}
-	environment := &envtest.Environment{CRDDirectoryPaths: []string{"../../config/crd/bases"}, ErrorIfCRDPathMissing: true}
+
+	environment := &envtest.Environment{
+		CRDDirectoryPaths:     []string{"../../config/crd/bases"},
+		ErrorIfCRDPathMissing: true,
+	}
+
 	config, err := environment.Start()
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	t.Cleanup(func() {
 		if err := environment.Stop(); err != nil {
 			t.Error(err)
 		}
 	})
+
 	kube, err := client.New(config, client.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	return kube
 }
 
-func schemaObject(kind, name string, spec map[string]any) *unstructured.Unstructured {
+func schemaObject(
+	kind, name string,
+	spec map[string]any,
+) *unstructured.Unstructured {
 	u := &unstructured.Unstructured{Object: map[string]any{"spec": spec}}
 	u.SetAPIVersion("forgejo.jakeschurch.com/v1alpha1")
 	u.SetKind(kind)
 	u.SetNamespace("default")
 	u.SetName(name)
+
 	return u
 }
 
@@ -50,14 +64,17 @@ func mergeSpec(base map[string]any, overlay map[string]any) map[string]any {
 	for k, v := range base {
 		out[k] = v
 	}
+
 	for k, v := range overlay {
 		out[k] = v
 	}
+
 	return out
 }
 
 func wantInvalid(t *testing.T, what string, err error) {
 	t.Helper()
+
 	if !apierrors.IsInvalid(err) {
 		t.Errorf("%s: want Invalid, got %v", what, err)
 	}
@@ -65,8 +82,17 @@ func wantInvalid(t *testing.T, what string, err error) {
 
 func TestCRDDurationValidationEnvtest_K14(t *testing.T) {
 	kube := startSchemaEnv(t)
-	provider := map[string]any{"url": "https://forgejo.invalid", "tokenSecretRef": map[string]any{"name": "t", "key": "token"}}
-	gpg := map[string]any{"providerRef": "p", "user": "u", "identity": map[string]any{"name": "N", "email": "e@example.test"}, "secretRef": map[string]any{"name": "s"}}
+	provider := map[string]any{
+		"url":            "https://forgejo.invalid",
+		"tokenSecretRef": map[string]any{"name": "t", "key": "token"},
+	}
+	gpg := map[string]any{
+		"providerRef": "p",
+		"user":        "u",
+		"identity":    map[string]any{"name": "N", "email": "e@example.test"},
+		"secretRef":   map[string]any{"name": "s"},
+	}
+
 	cases := []struct {
 		kind, field string
 		value       any
@@ -75,7 +101,12 @@ func TestCRDDurationValidationEnvtest_K14(t *testing.T) {
 		{"ForgejoProvider", "requestTimeout", "15s", true},
 		{"ForgejoProvider", "requestTimeout", "5m", true},
 		{"ForgejoProvider", "requestTimeout", "1m30s", true},
-		{"ForgejoProvider", "requestTimeout", "0s", true}, // what a typed Go client sends for unset
+		{
+			"ForgejoProvider",
+			"requestTimeout",
+			"0s",
+			true,
+		}, // what a typed Go client sends for unset
 		{"ForgejoProvider", "requestTimeout", "90d", false},
 		{"ForgejoProvider", "requestTimeout", "30sec", false},
 		{"ForgejoProvider", "requestTimeout", "6m", false},
@@ -104,16 +135,167 @@ func TestCRDDurationValidationEnvtest_K14(t *testing.T) {
 	for i, tc := range cases {
 		spec := mergeSpec(provider, nil)
 		if tc.kind == "ForgejoGPGKey" {
-			spec = mergeSpec(gpg, map[string]any{"rotation": map[string]any{tc.field: tc.value}})
+			spec = mergeSpec(
+				gpg,
+				map[string]any{"rotation": map[string]any{tc.field: tc.value}},
+			)
 		} else {
 			spec[tc.field] = tc.value
 		}
 
-		err := kube.Create(context.Background(), schemaObject(tc.kind, fmt.Sprintf("d%d", i), spec))
+		err := kube.Create(
+			context.Background(),
+			schemaObject(tc.kind, fmt.Sprintf("d%d", i), spec),
+		)
 		if tc.valid && err != nil {
 			t.Errorf("%s.%s=%v rejected: %v", tc.kind, tc.field, tc.value, err)
 		} else if !tc.valid {
-			wantInvalid(t, fmt.Sprintf("%s.%s=%v", tc.kind, tc.field, tc.value), err)
+			wantInvalid(
+				t,
+				fmt.Sprintf("%s.%s=%v", tc.kind, tc.field, tc.value),
+				err,
+			)
 		}
+	}
+}
+
+// commonKinds lists every CommonSpec kind with the minimal spec the schema requires.
+func commonKinds() map[string]map[string]any {
+	secret := map[string]any{"name": "s", "key": "k"}
+
+	return map[string]map[string]any{
+		"ForgejoOrganization": {"name": "o"},
+		"ForgejoTeam":         {"organization": "o", "name": "t"},
+		"ForgejoMembership":   {"organization": "o", "username": "u"},
+		"ForgejoRobotAccount": {"username": "u"},
+		"ForgejoAccessToken":  {"username": "u", "name": "n"},
+		"ForgejoRepository":   {"owner": "o", "name": "r"},
+		"ForgejoCollaborator": {
+			"owner":      "o",
+			"repository": "r",
+			"username":   "u",
+			"permission": "read",
+		},
+		"ForgejoDeployKey": {
+			"owner":              "o",
+			"repository":         "r",
+			"title":              "t",
+			"publicKeySecretRef": secret,
+		},
+		"ForgejoWebhook": {
+			"owner": "o",
+			"url":   "https://hook.invalid",
+		}, // org-level: no repository
+		"ForgejoPushMirror": {
+			"owner":                "o",
+			"repository":           "r",
+			"destinationURL":       "https://dst.invalid/r.git",
+			"credentialsSecretRef": secret,
+		},
+		"ForgejoBranchProtection": {
+			"owner":      "o",
+			"repository": "r",
+			"branch":     "main",
+		},
+		"ForgejoTagProtection": {
+			"owner":      "o",
+			"repository": "r",
+			"pattern":    "v*",
+		},
+		"ForgejoLabel": {
+			"owner": "o",
+			"name":  "l",
+			"color": "ffffff",
+		}, // org-level: no repository
+	}
+}
+
+// updateSpec re-reads an object and applies edit to its spec before Update.
+func updateSpec(
+	kube client.Client,
+	u *unstructured.Unstructured,
+	edit func(spec map[string]any),
+) error {
+	cur := u.DeepCopy()
+	if err := kube.Get(
+		context.Background(),
+		client.ObjectKeyFromObject(u),
+		cur,
+	); err != nil {
+		return err
+	}
+
+	spec, _ := cur.Object["spec"].(map[string]any)
+	edit(spec)
+
+	return kube.Update(context.Background(), cur)
+}
+
+func TestCRDProviderNamespaceImmutableEnvtest_K15(t *testing.T) {
+	kube := startSchemaEnv(t)
+
+	for kind, required := range commonKinds() {
+		checkProviderNamespaceImmutable(t, kube, kind, required, "argo")
+		checkProviderNamespaceImmutable(t, kube, kind, required, "")
+	}
+}
+
+// checkProviderNamespaceImmutable creates kind with providerNamespace set to
+// namespace (unset when empty) and tries to change it.
+func checkProviderNamespaceImmutable(
+	t *testing.T,
+	kube client.Client,
+	kind string,
+	required map[string]any,
+	namespace string,
+) {
+	t.Helper()
+
+	spec := mergeSpec(required, map[string]any{"providerRef": "p"})
+	if namespace != "" {
+		spec["providerNamespace"] = namespace
+	}
+
+	label := fmt.Sprintf("%s providerNamespace=%q", kind, namespace)
+	u := schemaObject(
+		kind,
+		fmt.Sprintf("k15-%s-%d", strings.ToLower(kind), len(namespace)),
+		spec,
+	)
+
+	if err := kube.Create(context.Background(), u); err != nil {
+		t.Fatalf("%s create: %v", label, err)
+	}
+
+	// An edit that leaves identity alone must be accepted, including on
+	// org-level webhooks and labels, whose optional repository is unset.
+	if err := updateSpec(
+		kube,
+		u,
+		func(s map[string]any) { s["prune"] = true },
+	); err != nil {
+		t.Errorf("%s: unrelated edit rejected: %v", label, err)
+	}
+
+	wantInvalid(
+		t,
+		label+" change",
+		updateSpec(
+			kube,
+			u,
+			func(s map[string]any) { s["providerNamespace"] = "forgejo" },
+		),
+	)
+
+	if namespace != "" {
+		wantInvalid(
+			t,
+			label+" remove",
+			updateSpec(
+				kube,
+				u,
+				func(s map[string]any) { delete(s, "providerNamespace") },
+			),
+		)
 	}
 }

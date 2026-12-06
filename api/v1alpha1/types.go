@@ -118,6 +118,7 @@ type ForgejoProviderList struct {
 }
 
 // +kubebuilder:validation:XValidation:rule="self.providerRef == oldSelf.providerRef && self.name == oldSelf.name",message="providerRef and name are immutable"
+// +kubebuilder:validation:XValidation:rule="has(self.providerNamespace) == has(oldSelf.providerNamespace) && (!has(self.providerNamespace) || self.providerNamespace == oldSelf.providerNamespace)",message="providerNamespace is immutable"
 type OrganizationSpec struct {
 	CommonSpec  `json:",inline"`
 	Name        string `json:"name"`
@@ -143,6 +144,7 @@ type ForgejoOrganizationList struct {
 }
 
 // +kubebuilder:validation:XValidation:rule="self.providerRef == oldSelf.providerRef && self.organization == oldSelf.organization && self.name == oldSelf.name",message="providerRef, organization, and name are immutable"
+// +kubebuilder:validation:XValidation:rule="has(self.providerNamespace) == has(oldSelf.providerNamespace) && (!has(self.providerNamespace) || self.providerNamespace == oldSelf.providerNamespace)",message="providerNamespace is immutable"
 type TeamSpec struct {
 	CommonSpec              `json:",inline"`
 	Organization            string   `json:"organization"`
@@ -155,6 +157,7 @@ type TeamSpec struct {
 }
 
 // +kubebuilder:validation:XValidation:rule="self.providerRef == oldSelf.providerRef && self.organization == oldSelf.organization && self.username == oldSelf.username",message="providerRef, organization, and username are immutable"
+// +kubebuilder:validation:XValidation:rule="has(self.providerNamespace) == has(oldSelf.providerNamespace) && (!has(self.providerNamespace) || self.providerNamespace == oldSelf.providerNamespace)",message="providerNamespace is immutable"
 type MembershipSpec struct {
 	CommonSpec   `json:",inline"`
 	Organization string   `json:"organization"`
@@ -163,6 +166,7 @@ type MembershipSpec struct {
 }
 
 // +kubebuilder:validation:XValidation:rule="self.providerRef == oldSelf.providerRef && self.username == oldSelf.username",message="providerRef and username are immutable"
+// +kubebuilder:validation:XValidation:rule="has(self.providerNamespace) == has(oldSelf.providerNamespace) && (!has(self.providerNamespace) || self.providerNamespace == oldSelf.providerNamespace)",message="providerNamespace is immutable"
 type RobotAccountSpec struct {
 	CommonSpec         `json:",inline"`
 	Username           string `json:"username"`
@@ -181,6 +185,7 @@ const (
 
 // +kubebuilder:validation:XValidation:rule="self.providerRef == oldSelf.providerRef && self.username == oldSelf.username && self.name == oldSelf.name",message="providerRef, username, and name are immutable"
 // +kubebuilder:validation:XValidation:rule="(has(self.accountType) ? self.accountType : 'Robot') == (has(oldSelf.accountType) ? oldSelf.accountType : 'Robot')",message="accountType is immutable"
+// +kubebuilder:validation:XValidation:rule="has(self.providerNamespace) == has(oldSelf.providerNamespace) && (!has(self.providerNamespace) || self.providerNamespace == oldSelf.providerNamespace)",message="providerNamespace is immutable"
 type AccessTokenSpec struct {
 	CommonSpec `json:",inline"`
 	// AccountType Robot mints with the password of a ForgejoRobotAccount in this
@@ -197,6 +202,7 @@ type AccessTokenSpec struct {
 }
 
 // +kubebuilder:validation:XValidation:rule="self.providerRef == oldSelf.providerRef && self.owner == oldSelf.owner && self.name == oldSelf.name",message="providerRef, owner, and name are immutable"
+// +kubebuilder:validation:XValidation:rule="has(self.providerNamespace) == has(oldSelf.providerNamespace) && (!has(self.providerNamespace) || self.providerNamespace == oldSelf.providerNamespace)",message="providerNamespace is immutable"
 type RepositorySpec struct {
 	CommonSpec    `json:",inline"`
 	Owner         string            `json:"owner"`
@@ -240,6 +246,7 @@ type RepositoryImport struct {
 }
 
 // +kubebuilder:validation:XValidation:rule="self.providerRef == oldSelf.providerRef && self.owner == oldSelf.owner && self.repository == oldSelf.repository && self.username == oldSelf.username",message="remote identity fields are immutable"
+// +kubebuilder:validation:XValidation:rule="has(self.providerNamespace) == has(oldSelf.providerNamespace) && (!has(self.providerNamespace) || self.providerNamespace == oldSelf.providerNamespace)",message="providerNamespace is immutable"
 type CollaboratorSpec struct {
 	CommonSpec `json:",inline"`
 	Owner      string `json:"owner"`
@@ -249,6 +256,7 @@ type CollaboratorSpec struct {
 }
 
 // +kubebuilder:validation:XValidation:rule="self.providerRef == oldSelf.providerRef && self.owner == oldSelf.owner && self.repository == oldSelf.repository && self.title == oldSelf.title",message="remote identity fields are immutable"
+// +kubebuilder:validation:XValidation:rule="has(self.providerNamespace) == has(oldSelf.providerNamespace) && (!has(self.providerNamespace) || self.providerNamespace == oldSelf.providerNamespace)",message="providerNamespace is immutable"
 type DeployKeySpec struct {
 	CommonSpec         `json:",inline"`
 	Owner              string                   `json:"owner"`
@@ -258,7 +266,8 @@ type DeployKeySpec struct {
 	ReadOnly           bool                     `json:"readOnly,omitempty"`
 }
 
-// +kubebuilder:validation:XValidation:rule="self.providerRef == oldSelf.providerRef && self.owner == oldSelf.owner && self.repository == oldSelf.repository && self.url == oldSelf.url",message="remote identity fields are immutable"
+// +kubebuilder:validation:XValidation:rule="self.providerRef == oldSelf.providerRef && self.owner == oldSelf.owner && has(self.repository) == has(oldSelf.repository) && (!has(self.repository) || self.repository == oldSelf.repository) && self.url == oldSelf.url",message="remote identity fields are immutable"
+// +kubebuilder:validation:XValidation:rule="has(self.providerNamespace) == has(oldSelf.providerNamespace) && (!has(self.providerNamespace) || self.providerNamespace == oldSelf.providerNamespace)",message="providerNamespace is immutable"
 type WebhookSpec struct {
 	CommonSpec          `json:",inline"`
 	Owner               string                    `json:"owner"`
@@ -273,6 +282,7 @@ type WebhookSpec struct {
 
 // +kubebuilder:validation:XValidation:rule="self.providerRef == oldSelf.providerRef && self.owner == oldSelf.owner && self.repository == oldSelf.repository && self.destinationURL == oldSelf.destinationURL",message="remote identity fields are immutable"
 // +kubebuilder:validation:XValidation:rule="has(self.interval) == has(oldSelf.interval) && (!has(self.interval) || self.interval == oldSelf.interval) && (has(self.syncOnCommit) && self.syncOnCommit) == (has(oldSelf.syncOnCommit) && oldSelf.syncOnCommit)",message="interval and syncOnCommit are immutable: Forgejo cannot edit a push mirror"
+// +kubebuilder:validation:XValidation:rule="has(self.providerNamespace) == has(oldSelf.providerNamespace) && (!has(self.providerNamespace) || self.providerNamespace == oldSelf.providerNamespace)",message="providerNamespace is immutable"
 type PushMirrorSpec struct {
 	CommonSpec           `json:",inline"`
 	Owner                string                   `json:"owner"`
@@ -308,6 +318,7 @@ type PushMirrorSpec struct {
 }
 
 // +kubebuilder:validation:XValidation:rule="self.providerRef == oldSelf.providerRef && self.owner == oldSelf.owner && self.repository == oldSelf.repository && self.branch == oldSelf.branch",message="remote identity fields are immutable"
+// +kubebuilder:validation:XValidation:rule="has(self.providerNamespace) == has(oldSelf.providerNamespace) && (!has(self.providerNamespace) || self.providerNamespace == oldSelf.providerNamespace)",message="providerNamespace is immutable"
 type BranchProtectionSpec struct {
 	CommonSpec             `json:",inline"`
 	Owner                  string   `json:"owner"`
@@ -327,6 +338,7 @@ type BranchProtectionSpec struct {
 }
 
 // +kubebuilder:validation:XValidation:rule="self.providerRef == oldSelf.providerRef && self.owner == oldSelf.owner && self.repository == oldSelf.repository && self.pattern == oldSelf.pattern",message="remote identity fields are immutable"
+// +kubebuilder:validation:XValidation:rule="has(self.providerNamespace) == has(oldSelf.providerNamespace) && (!has(self.providerNamespace) || self.providerNamespace == oldSelf.providerNamespace)",message="providerNamespace is immutable"
 type TagProtectionSpec struct {
 	CommonSpec     `json:",inline"`
 	Owner          string   `json:"owner"`
@@ -336,7 +348,8 @@ type TagProtectionSpec struct {
 	WhitelistTeams []string `json:"whitelistTeams,omitempty"`
 }
 
-// +kubebuilder:validation:XValidation:rule="self.providerRef == oldSelf.providerRef && self.owner == oldSelf.owner && self.repository == oldSelf.repository && self.name == oldSelf.name",message="remote identity fields are immutable"
+// +kubebuilder:validation:XValidation:rule="self.providerRef == oldSelf.providerRef && self.owner == oldSelf.owner && has(self.repository) == has(oldSelf.repository) && (!has(self.repository) || self.repository == oldSelf.repository) && self.name == oldSelf.name",message="remote identity fields are immutable"
+// +kubebuilder:validation:XValidation:rule="has(self.providerNamespace) == has(oldSelf.providerNamespace) && (!has(self.providerNamespace) || self.providerNamespace == oldSelf.providerNamespace)",message="providerNamespace is immutable"
 type LabelSpec struct {
 	CommonSpec  `json:",inline"`
 	Owner       string `json:"owner"`

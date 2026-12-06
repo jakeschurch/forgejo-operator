@@ -81,6 +81,9 @@ spec:
             - message: providerRef, organization, and name are immutable
               rule: self.providerRef == oldSelf.providerRef && self.organization ==
                 oldSelf.organization && self.name == oldSelf.name
+            - message: providerNamespace is immutable
+              rule: has(self.providerNamespace) == has(oldSelf.providerNamespace)
+                && (!has(self.providerNamespace) || self.providerNamespace == oldSelf.providerNamespace)
           status:
             properties:
               conditions:

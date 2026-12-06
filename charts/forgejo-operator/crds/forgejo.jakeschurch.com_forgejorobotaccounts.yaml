@@ -69,6 +69,9 @@ spec:
             x-kubernetes-validations:
             - message: providerRef and username are immutable
               rule: self.providerRef == oldSelf.providerRef && self.username == oldSelf.username
+            - message: providerNamespace is immutable
+              rule: has(self.providerNamespace) == has(oldSelf.providerNamespace)
+                && (!has(self.providerNamespace) || self.providerNamespace == oldSelf.providerNamespace)
           status:
             properties:
               conditions:

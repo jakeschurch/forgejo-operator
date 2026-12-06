@@ -88,6 +88,9 @@ spec:
             - message: accountType is immutable
               rule: '(has(self.accountType) ? self.accountType : ''Robot'') == (has(oldSelf.accountType)
                 ? oldSelf.accountType : ''Robot'')'
+            - message: providerNamespace is immutable
+              rule: has(self.providerNamespace) == has(oldSelf.providerNamespace)
+                && (!has(self.providerNamespace) || self.providerNamespace == oldSelf.providerNamespace)
           status:
             properties:
               conditions:

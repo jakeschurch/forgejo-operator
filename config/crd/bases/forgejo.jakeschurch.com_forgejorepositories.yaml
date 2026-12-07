@@ -141,6 +141,9 @@ spec:
                   type: string
                 type: array
               visibility:
+                enum:
+                - public
+                - private
                 type: string
               website:
                 description: Website sets the repository homepage. An empty value
@@ -155,6 +158,9 @@ spec:
             - message: providerRef, owner, and name are immutable
               rule: self.providerRef == oldSelf.providerRef && self.owner == oldSelf.owner
                 && self.name == oldSelf.name
+            - message: providerNamespace is immutable
+              rule: has(self.providerNamespace) == has(oldSelf.providerNamespace)
+                && (!has(self.providerNamespace) || self.providerNamespace == oldSelf.providerNamespace)
           status:
             properties:
               conditions:

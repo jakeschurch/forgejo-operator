@@ -45,6 +45,13 @@ spec:
                 type: string
               email:
                 type: string
+              managePassword:
+                description: |-
+                  ManagePassword lets the operator push the Secret password to a user it
+                  did not create (status.createdUser false), so a robot made before
+                  provenance was recorded gets rotation sync. It resets that Forgejo
+                  user's password; site administrators are never adopted.
+                type: boolean
               passwordSecretName:
                 type: string
               providerNamespace:
@@ -69,6 +76,9 @@ spec:
             x-kubernetes-validations:
             - message: providerRef and username are immutable
               rule: self.providerRef == oldSelf.providerRef && self.username == oldSelf.username
+            - message: providerNamespace is immutable
+              rule: has(self.providerNamespace) == has(oldSelf.providerNamespace)
+                && (!has(self.providerNamespace) || self.providerNamespace == oldSelf.providerNamespace)
           status:
             properties:
               conditions:
@@ -127,6 +137,11 @@ spec:
                   - type
                   type: object
                 type: array
+              createdUser:
+                description: |-
+                  CreatedUser is true when the operator created the Forgejo user. Only such
+                  a user is deleted under deletionPolicy Delete; an adopted one is orphaned.
+                type: boolean
               generatedSecrets:
                 items:
                   description: |-

@@ -49,8 +49,8 @@
       ],
       "selected": [
         "go:test",
-        "helm:chart",
-        "generate:drift"
+        "generate:drift",
+        "helm:chart"
       ]
     },
     {
@@ -71,6 +71,7 @@
       "selected": [
         "go:test",
         "generate:drift",
+        "go:lint",
         "nix:build"
       ]
     },
@@ -101,7 +102,8 @@
       ],
       "selected": [
         "go:test",
-        "generate:drift"
+        "generate:drift",
+        "go:lint"
       ]
     },
     {
@@ -111,7 +113,8 @@
       ],
       "selected": [
         "go:test",
-        "generate:drift"
+        "generate:drift",
+        "go:lint"
       ]
     },
     {
@@ -131,6 +134,7 @@
       ],
       "selected": [
         "go:test",
+        "go:lint",
         "nix:build"
       ]
     },
@@ -151,6 +155,7 @@
       "selected": [
         "go:test",
         "generate:drift",
+        "go:lint",
         "helm:chart",
         "nix:build"
       ]
@@ -163,6 +168,7 @@
       "selected": [
         "go:test",
         "generate:drift",
+        "go:lint",
         "helm:chart",
         "nix:build"
       ]
@@ -175,8 +181,19 @@
       "selected": [
         "go:test",
         "generate:drift",
+        "go:lint",
         "helm:chart",
         "nix:build"
+      ]
+    },
+    {
+      "name": "lint-config",
+      "changed": [
+        ".golangci.yml"
+      ],
+      "selected": [
+        "go:test",
+        "go:lint"
       ]
     }
   ]

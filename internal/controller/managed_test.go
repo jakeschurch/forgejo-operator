@@ -205,10 +205,21 @@ func TestDuplicateNaturalKeyRejected(t *testing.T) {
 	first := &forgev1.ForgejoRepository{ObjectMeta: metav1.ObjectMeta{Name: "first", Namespace: "forgejo"}, Spec: forgev1.RepositorySpec{CommonSpec: forgev1.CommonSpec{ProviderRef: "default"}, Owner: "jakeschurch", Name: "homelab"}}
 	second := first.DeepCopy()
 	second.Name = "second"
-	kube := fake.NewClientBuilder().WithScheme(scheme).WithObjects(first, second).Build()
+	provider := &forgev1.ForgejoProvider{
+		ObjectMeta: metav1.ObjectMeta{Name: "default", Namespace: "forgejo"},
+		Spec:       forgev1.ForgejoProviderSpec{URL: "https://forgejo.invalid"},
+	}
+	kube := fake.NewClientBuilder().WithScheme(scheme).
+		WithObjects(first, second, provider).Build()
 	reconciler := Reconciler{Client: kube}
+	// Equal creation times: the name breaks the tie, so exactly one proceeds.
 	err := reconciler.ensureUniqueOwner(context.Background(), first)
-	if err == nil || !strings.Contains(err.Error(), "second") {
+	if err != nil {
+		t.Fatalf("first claim must win, got %v", err)
+	}
+
+	err = reconciler.ensureUniqueOwner(context.Background(), second)
+	if err == nil || !strings.Contains(err.Error(), "first") {
 		t.Fatalf("expected duplicate owner, got %v", err)
 	}
 }
@@ -953,6 +964,43 @@ func TestPushMirrorAdoptRecordsHashWithoutWrites(t *testing.T) {
 	if object.Status.CredentialHash != pushMirrorCredentialHash("x-access-token", "ghp-sensitive") {
 		t.Fatalf("adoption did not record the credential hash: %q", object.Status.CredentialHash)
 	}
+	requireReadOnly(t, requests)
+}
+
+// A mirror is identified by its recorded remote_name first: if Forgejo ever
+// rewrites remote_address, an exact URL match finds nothing and a duplicate
+// mirror would be created on every pass.
+func TestPushMirrorMatchesRecordedRemoteNameFirst_K24(t *testing.T) {
+	object, kube := pushMirrorFixture("x-access-token")
+	object.Status.RemoteID = "remote_mirror_a"
+	object.Status.CredentialHash = pushMirrorCredentialHash(
+		"x-access-token", "ghp-sensitive",
+	)
+
+	var requests []string
+
+	listing := `[{"remote_name":"remote_mirror_a",` +
+		`"remote_address":"https://github.com/jakeschurch/homelab"}]`
+	transport := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		requests = append(requests, r.Method+" "+r.URL.Path)
+		if r.Method == http.MethodGet {
+			return response(http.StatusOK, listing), nil
+		}
+
+		return response(http.StatusCreated, `{"remote_name":"duplicate"}`), nil
+	})
+	api, _ := forgeapi.New("https://forgejo.invalid", "admin",
+		forgeapi.WithHTTPClient(&http.Client{Transport: transport}),
+		forgeapi.WithRetries(0))
+	reconciler := managedReconciler{
+		Reconciler: Reconciler{Client: kube, Transport: transport},
+	}
+
+	id, err := reconciler.reconcile(context.Background(), api, object)
+	if err != nil || id != "remote_mirror_a" {
+		t.Fatalf("id=%q err=%v", id, err)
+	}
+
 	requireReadOnly(t, requests)
 }
 
@@ -1945,22 +1993,161 @@ func TestRobotAccessTokenRotationKeepsSecretWhenRevokeFails(t *testing.T) {
 	}
 }
 
-// Without an operator annotation nothing says this CR ever minted the token.
 func TestRobotAccessTokenFirstMintRevokesNothing(t *testing.T) {
-	for name, objects := range map[string][]client.Object{
-		"no secret":          robotObjects(),
-		"unannotated secret": robotObjects(&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "reader-token", Namespace: "argo"}}),
-	} {
-		t.Run(name, func(t *testing.T) {
-			object := robotToken("")
-			object.Spec.RotationNonce = "2"
-			r, api, requests := robotHarness(t, nil, objects...)
-			if _, err := r.reconcile(context.Background(), api, object); err != nil {
-				t.Fatal(err)
-			}
-			requireRequests(t, requests, robotMint)
-		})
+	object := robotToken("")
+	object.Spec.RotationNonce = "2"
+
+	r, api, requests := robotHarness(t, nil, robotObjects()...)
+	if _, err := r.reconcile(context.Background(), api, object); err != nil {
+		t.Fatal(err)
 	}
+
+	requireRequests(t, requests, robotMint)
+}
+
+// A Secret without the operator's annotation belongs to someone else: it is
+// neither overwritten nor used to mint, whatever the nonce (the default "" too).
+func TestRobotAccessTokenRefusesUnannotatedSecret_K7(t *testing.T) {
+	for _, nonce := range []string{"", "2"} {
+		unrelated := &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      "reader-token",
+				Namespace: "argo",
+			},
+			Data: map[string][]byte{"token": []byte("app-credential")},
+		}
+		object := robotToken("")
+		object.Spec.RotationNonce = nonce
+
+		r, api, requests := robotHarness(t, nil, robotObjects(unrelated)...)
+		if _, err := r.reconcile(
+			context.Background(),
+			api,
+			object,
+		); err == nil {
+			t.Fatalf("nonce %q: unannotated Secret was not refused", nonce)
+		}
+
+		requireRequests(t, requests)
+		requireSecretData(
+			t,
+			r.Client,
+			"reader-token",
+			"token",
+			"app-credential",
+		)
+	}
+}
+
+func requireSecretData(
+	t *testing.T,
+	kube client.Client,
+	name, key, want string,
+) {
+	t.Helper()
+
+	var secret corev1.Secret
+
+	if err := kube.Get(
+		context.Background(),
+		client.ObjectKey{Namespace: "argo", Name: name},
+		&secret,
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	if string(secret.Data[key]) != want {
+		t.Fatalf("Secret %s was overwritten", name)
+	}
+}
+
+func TestGeneratedSecretRefusesUnannotatedSecret_K7(t *testing.T) {
+	for _, nonce := range []string{"", "2"} {
+		robot := &forgev1.ForgejoRobotAccount{
+			ObjectMeta: metav1.ObjectMeta{Name: "ci", Namespace: "argo"},
+			Spec: forgev1.RobotAccountSpec{
+				Username:           "ci",
+				PasswordSecretName: "app-db",
+				RotationNonce:      nonce,
+			},
+		}
+		unrelated := &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Name: "app-db", Namespace: "argo"},
+			Data:       map[string][]byte{"password": []byte("db-password")},
+		}
+		r, api, requests := robotHarness(t, nil, unrelated)
+		_, err := r.reconcile(context.Background(), api, robot)
+
+		var reasoned interface{ ConditionReason() string }
+
+		if !errors.As(err, &reasoned) ||
+			reasoned.ConditionReason() != "SecretNotOwned" {
+			t.Fatalf("nonce %q: err=%v", nonce, err)
+		}
+
+		requireRequests(t, requests)
+		requireSecretData(t, r.Client, "app-db", "password", "db-password")
+	}
+}
+
+func TestDeleteOwnedSecretSkipsUnannotatedSecret_K7(t *testing.T) {
+	unrelated := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: "app-db", Namespace: "argo"},
+	}
+	r, _, _ := robotHarness(t, nil, unrelated, robotSecret(""))
+
+	ctx := context.Background()
+
+	owner := &forgev1.ForgejoAccessToken{ObjectMeta: metav1.ObjectMeta{
+		Name: "reader", Namespace: "argo",
+	}}
+
+	for _, name := range []string{"app-db", "reader-token", "absent"} {
+		if err := r.deleteOwnedSecret(ctx, owner, name); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+
+	var secret corev1.Secret
+
+	if err := r.Get(
+		ctx,
+		client.ObjectKey{Namespace: "argo", Name: "app-db"},
+		&secret,
+	); err != nil {
+		t.Fatalf("unannotated Secret was deleted: %v", err)
+	}
+
+	err := r.Get(
+		ctx,
+		client.ObjectKey{Namespace: "argo", Name: "reader-token"},
+		&secret,
+	)
+	if !apierrors.IsNotFound(err) {
+		t.Fatalf("operator Secret survived: %v", err)
+	}
+}
+
+// The token's Secret is gone (deleted, or the mint response was lost) but the
+// token still holds its name in Forgejo: revoke it by name and mint again.
+func TestRobotAccessTokenNameTakenWithoutSecretIsRecovered_K10(t *testing.T) {
+	mints := 0
+	r, api, requests := robotHarness(t, func(req *http.Request) int {
+		if req.Method == http.MethodPost {
+			if mints++; mints == 1 {
+				return http.StatusBadRequest
+			}
+		}
+
+		return 0
+	}, robotObjects()...)
+
+	id, err := r.reconcile(context.Background(), api, robotToken("ci/5"))
+	if err != nil || id != "8" {
+		t.Fatalf("id=%q err=%v", id, err)
+	}
+
+	requireRequests(t, requests, robotMint, robotList, robotRevoke, robotMint)
 }
 
 func TestRobotAccessTokenRevokedWhenItCannotBeStored(t *testing.T) {
@@ -2104,15 +2291,95 @@ func TestBranchProtectionSendsPushAllowlist(t *testing.T) {
 	}
 }
 
-// An undeclared allowlist must leave the wire payload exactly as it was, so
-// existing rules (margo's queue protections) are not disturbed.
-func TestBranchProtectionOmitsEmptyPushAllowlist(t *testing.T) {
+// An explicit empty allowlist must switch the remote allowlist off: Forgejo's
+// PATCH keeps omitted fields, so omitting them left it in force.
+func TestBranchProtectionClearsEmptyPushAllowlist_K31(t *testing.T) {
+	sent := branchProtectionPayload(t, forgev1.BranchProtectionSpec{
+		Owner: "jake", Repository: "margo", Branch: "main", EnablePush: true,
+		PushAllowlistUsers: []string{},
+	})
+
+	want := map[string]any{
+		"enable_push_whitelist":      false,
+		"push_whitelist_deploy_keys": false,
+		"push_whitelist_usernames":   []any{},
+	}
+	for key, value := range want {
+		if fmt.Sprint(sent[key]) != fmt.Sprint(value) {
+			t.Fatalf("empty allowlist not sent as disabled: %#v", sent)
+		}
+	}
+}
+
+// A spec that does not declare the allowlist leaves Forgejo's (possibly
+// hand-set) allowlist alone instead of switching it off.
+func TestBranchProtectionAbsentPushAllowlistLeavesRemote_K31(t *testing.T) {
 	sent := branchProtectionPayload(t, forgev1.BranchProtectionSpec{
 		Owner: "jake", Repository: "margo", Branch: "main", EnablePush: true,
 	})
-	for _, key := range []string{"enable_push_whitelist", "push_whitelist_usernames", "push_whitelist_deploy_keys"} {
+
+	for _, key := range []string{
+		"enable_push_whitelist",
+		"push_whitelist_usernames",
+		"push_whitelist_deploy_keys",
+	} {
 		if _, ok := sent[key]; ok {
-			t.Fatalf("payload carried %s without a declared allowlist: %#v", key, sent)
+			t.Fatalf("undeclared allowlist sent %s: %#v", key, sent)
 		}
+	}
+}
+
+// An explicit [] must survive the operator's own finalizer Update and the
+// client round trip, or it silently turns into "not declared".
+func TestBranchProtectionEmptyPushAllowlistSurvivesUpdate_K31(t *testing.T) {
+	object := &forgev1.ForgejoBranchProtection{
+		ObjectMeta: metav1.ObjectMeta{Name: "x", Namespace: "forgejo"},
+		Spec: forgev1.BranchProtectionSpec{
+			CommonSpec: forgev1.CommonSpec{
+				ProviderRef:    "code",
+				DeletionPolicy: forgev1.DeletionPolicyDelete,
+			},
+			Owner: "jake", Repository: "margo", Branch: "main",
+			EnablePush: true, PushAllowlistUsers: []string{},
+		},
+	}
+	kube := lifecycleKube(append(
+		lifecycleProvider("forgejo", "http://forgejo.invalid"),
+		object,
+	)...)
+
+	var sent map[string]any
+
+	transport := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if r.Method == http.MethodGet {
+			return response(http.StatusNotFound, `{}`), nil
+		}
+
+		if err := json.NewDecoder(r.Body).Decode(&sent); err != nil {
+			return nil, err
+		}
+
+		return response(http.StatusCreated, `{}`), nil
+	})
+	r := &managedReconciler{
+		Reconciler: Reconciler{Client: kube, Transport: transport},
+		newObject: func() client.Object {
+			return &forgev1.ForgejoBranchProtection{}
+		},
+	}
+
+	_, err := r.Reconcile(context.Background(), lifecycleRequest)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	isEnabled, isSent := sent["enable_push_whitelist"].(bool)
+	if !isSent || isEnabled {
+		t.Fatalf("explicit [] did not clear the allowlist: %#v", sent)
+	}
+
+	stored := storedObject(t, kube, object).(*forgev1.ForgejoBranchProtection)
+	if stored.Spec.PushAllowlistUsers == nil {
+		t.Fatal("explicit [] was dropped on the finalizer Update")
 	}
 }

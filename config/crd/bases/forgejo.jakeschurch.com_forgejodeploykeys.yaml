@@ -96,6 +96,12 @@ spec:
             - message: remote identity fields are immutable
               rule: self.providerRef == oldSelf.providerRef && self.owner == oldSelf.owner
                 && self.repository == oldSelf.repository && self.title == oldSelf.title
+            - message: providerNamespace is immutable
+              rule: has(self.providerNamespace) == has(oldSelf.providerNamespace)
+                && (!has(self.providerNamespace) || self.providerNamespace == oldSelf.providerNamespace)
+            - message: publicKeySecretRef is immutable; use a new resource to replace
+                the key
+              rule: self.publicKeySecretRef == oldSelf.publicKeySecretRef
           status:
             properties:
               conditions:

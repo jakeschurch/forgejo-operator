@@ -61,6 +61,10 @@ spec:
               prune:
                 type: boolean
               visibility:
+                enum:
+                - public
+                - limited
+                - private
                 type: string
             required:
             - name
@@ -69,6 +73,9 @@ spec:
             x-kubernetes-validations:
             - message: providerRef and name are immutable
               rule: self.providerRef == oldSelf.providerRef && self.name == oldSelf.name
+            - message: providerNamespace is immutable
+              rule: has(self.providerNamespace) == has(oldSelf.providerNamespace)
+                && (!has(self.providerNamespace) || self.providerNamespace == oldSelf.providerNamespace)
           status:
             properties:
               conditions:

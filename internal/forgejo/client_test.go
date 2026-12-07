@@ -54,3 +54,38 @@ func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { retu
 func response(status int, body string) *http.Response {
 	return &http.Response{StatusCode: status, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}
 }
+
+// A POST is not idempotent: a retry after a lost response creates twice.
+func TestPostIsNeverRetried_K10(t *testing.T) {
+	for name, fail := range map[string]func() (*http.Response, error){
+		"5xx": func() (*http.Response, error) {
+			return response(http.StatusServiceUnavailable, "temporary"), nil
+		},
+		"transport": func() (*http.Response, error) { return nil, io.ErrUnexpectedEOF },
+	} {
+		t.Run(name, func(t *testing.T) {
+			var calls atomic.Int32
+
+			transport := roundTripFunc(
+				func(_ *http.Request) (*http.Response, error) {
+					calls.Add(1)
+
+					return fail()
+				},
+			)
+
+			c, _ := New("https://forgejo.invalid", "token", WithRetries(3),
+				WithHTTPClient(&http.Client{Transport: transport}))
+
+			err := c.Do(context.Background(), http.MethodPost,
+				"users/ci/tokens", map[string]any{}, nil)
+			if err == nil {
+				t.Fatal("expected an error")
+			}
+
+			if calls.Load() != 1 {
+				t.Fatalf("POST sent %d times", calls.Load())
+			}
+		})
+	}
+}

@@ -211,13 +211,23 @@ func createPushMirror(ctx context.Context, api *forgeapi.Client, base string, v 
 	return mirror.RemoteName, nil
 }
 
-// findPushMirror returns the mirror whose remote_address is the declared
-// destination URL.
+// findPushMirror returns the mirror recorded in status.remoteID (its
+// remote_name), else the one whose remote_address is the declared destination
+// URL. The name comes first so that identity never depends on Forgejo keeping
+// remote_address byte-identical.
 func findPushMirror(ctx context.Context, api *forgeapi.Client, v *forgev1.ForgejoPushMirror) (remotePushMirror, bool, error) {
 	var mirrors []remotePushMirror
 	if err := api.Do(ctx, http.MethodGet, repoPath(v.Spec.Owner, v.Spec.Repository)+"/push_mirrors", nil, &mirrors); err != nil {
 		return remotePushMirror{}, false, err
 	}
+
+	for _, mirror := range mirrors {
+		recorded := !isLegacyPushMirrorID(v.Status.RemoteID)
+		if recorded && mirror.RemoteName == v.Status.RemoteID {
+			return mirror, true, nil
+		}
+	}
+
 	for _, mirror := range mirrors {
 		if mirror.RemoteAddress == v.Spec.DestinationURL {
 			return mirror, true, nil

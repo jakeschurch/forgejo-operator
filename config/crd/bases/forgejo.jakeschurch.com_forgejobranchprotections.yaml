@@ -70,8 +70,9 @@ spec:
               pushAllowlistUsers:
                 description: |-
                   PushAllowlistUsers, with enablePush, limits direct pushes to these users;
-                  everyone else lands through a pull request. Empty leaves push open to all
-                  writers.
+                  everyone else lands through a pull request. An explicit empty list
+                  switches the allowlist off; leaving the field out (with
+                  pushAllowlistDeployKeys unset) leaves Forgejo's allowlist untouched.
                 items:
                   type: string
                 type: array
@@ -93,6 +94,9 @@ spec:
             - message: remote identity fields are immutable
               rule: self.providerRef == oldSelf.providerRef && self.owner == oldSelf.owner
                 && self.repository == oldSelf.repository && self.branch == oldSelf.branch
+            - message: providerNamespace is immutable
+              rule: has(self.providerNamespace) == has(oldSelf.providerNamespace)
+                && (!has(self.providerNamespace) || self.providerNamespace == oldSelf.providerNamespace)
           status:
             properties:
               conditions:

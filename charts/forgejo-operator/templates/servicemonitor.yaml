@@ -12,4 +12,9 @@ spec:
     - port: metrics
       scheme: {{ ternary "https" "http" .Values.metrics.secure }}
       path: /metrics
+{{- if .Values.metrics.secure }}
+      bearerTokenFile: /var/run/secrets/kubernetes.io/serviceaccount/token
+      # controller-runtime serves a self-signed certificate.
+      tlsConfig: { insecureSkipVerify: true }
+{{- end }}
 {{- end }}

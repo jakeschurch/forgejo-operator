@@ -43,6 +43,11 @@ type SSHKeyStatus struct {
 	Verified *bool `json:"verified,omitempty"`
 	// VerificationURL is the settings page where the owner proves possession.
 	VerificationURL string `json:"verificationURL,omitempty"`
+	// UnauthorizedSince is when the provider policy was first seen to no
+	// longer authorize this key. A second such observation at least 60s later
+	// deletes the registered key; an authorized observation clears it.
+	// +optional
+	UnauthorizedSince *metav1.Time `json:"unauthorizedSince,omitempty"`
 }
 
 // +kubebuilder:object:root=true

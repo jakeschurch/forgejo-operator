@@ -22,6 +22,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/record"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -842,4 +843,172 @@ func TestGPGProvenanceMustPersistBeforePublication(t *testing.T) {
 	if err := f.r.Get(context.Background(), client.ObjectKey{Namespace: "bots", Name: "signing-key"}, &secret); !apierrors.IsNotFound(err) {
 		t.Fatal("published private key without provenance")
 	}
+}
+
+// addGPGPeer creates another ForgejoGPGKey naming the same Secret as the fixture's key.
+func (f *gpgFixture) addGPGPeer(
+	name string, created time.Time,
+) client.ObjectKey {
+	f.t.Helper()
+
+	var base forgev1.ForgejoGPGKey
+
+	if err := f.r.Get(context.Background(), f.key, &base); err != nil {
+		f.t.Fatal(err)
+	}
+
+	om := metav1.ObjectMeta{
+		Name:              name,
+		Namespace:         f.key.Namespace,
+		UID:               "gpg-" + types.UID(name),
+		CreationTimestamp: metav1.NewTime(created),
+	}
+
+	peer := &forgev1.ForgejoGPGKey{ObjectMeta: om}
+	base.Spec.DeepCopyInto(&peer.Spec)
+
+	if err := f.r.Create(context.Background(), peer); err != nil {
+		f.t.Fatal(err)
+	}
+
+	return client.ObjectKeyFromObject(peer)
+}
+
+func (f *gpgFixture) reconcileKey(ref client.ObjectKey) *forgev1.ForgejoGPGKey {
+	f.t.Helper()
+
+	req := ctrl.Request{NamespacedName: ref}
+	if _, err := f.r.Reconcile(context.Background(), req); err != nil {
+		f.t.Fatal(err)
+	}
+
+	var key forgev1.ForgejoGPGKey
+
+	if err := f.r.Get(context.Background(), ref, &key); err != nil {
+		f.t.Fatal(err)
+	}
+
+	return &key
+}
+
+func gpgReady(key *forgev1.ForgejoGPGKey) bool {
+	return meta.IsStatusConditionTrue(key.Status.Conditions, "Ready")
+}
+
+func TestGPGProvenOwnerKeepsSecretAgainstNewcomer_K33(t *testing.T) {
+	f := newGPGFixture(t)
+	f.reconcile()
+
+	before := f.secret().ResourceVersion
+	// Older name and creation time must not matter: only proven minting does.
+	intruder := f.addGPGPeer("aaa", f.now.Add(-time.Hour))
+
+	got := f.reconcileKey(intruder)
+	cond := meta.FindStatusCondition(got.Status.Conditions, "Ready")
+
+	if cond == nil || cond.Status == metav1.ConditionTrue {
+		t.Fatalf("newcomer not refused: %+v", got.Status.Conditions)
+	}
+
+	if !strings.Contains(cond.Message, "already claimed") {
+		t.Fatalf("unexpected refusal: %s", cond.Message)
+	}
+
+	if f.posts != 1 || f.secret().ResourceVersion != before {
+		t.Fatal("newcomer touched the Secret or registered a key")
+	}
+
+	owner := f.reconcile()
+	if !gpgReady(owner) {
+		t.Fatalf("owner halted: %+v", owner.Status.Conditions)
+	}
+}
+
+func TestGPGUnprovenClaimantsTieBreakDeterministically_K33(t *testing.T) {
+	f := newGPGFixture(t)
+	older := f.addGPGPeer("aaa", f.now)
+
+	if gpgReady(f.reconcile()) || f.posts != 0 {
+		t.Fatal("tie-break loser proceeded")
+	}
+
+	got := f.reconcileKey(older)
+	if !gpgReady(got) || f.posts != 1 {
+		t.Fatalf("tie-break winner halted: %+v", got.Status.Conditions)
+	}
+
+	if gpgReady(f.reconcile()) || f.posts != 1 {
+		t.Fatal("loser displaced the proven winner")
+	}
+}
+
+// pinGPGConditions backdates the transition time of the observed conditions.
+func (f *gpgFixture) pinGPGConditions(pinned metav1.Time) {
+	f.t.Helper()
+
+	var key forgev1.ForgejoGPGKey
+
+	if err := f.r.Get(context.Background(), f.key, &key); err != nil {
+		f.t.Fatal(err)
+	}
+
+	for i := range key.Status.Conditions {
+		c := &key.Status.Conditions[i]
+		if c.Type == "EmailVerified" || c.Type == "KeyRegistered" {
+			c.LastTransitionTime = pinned
+		}
+	}
+
+	if err := f.r.Status().Update(context.Background(), &key); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// failAdminLookup makes the site-admin check fail, before any condition is re-evaluated.
+func (f *gpgFixture) failAdminLookup() http.RoundTripper {
+	return roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path == "/api/v1/users/renovate" {
+			return response(500, `{"message":"boom"}`), nil
+		}
+
+		return f.serve(r)
+	})
+}
+
+func requireGPGObservationKept(
+	t *testing.T, key *forgev1.ForgejoGPGKey, pinned metav1.Time,
+) {
+	t.Helper()
+
+	for _, name := range []string{"EmailVerified", "KeyRegistered"} {
+		c := meta.FindStatusCondition(key.Status.Conditions, name)
+		if c == nil || c.Status != metav1.ConditionTrue {
+			t.Fatalf("%s lost its observation: %+v", name, c)
+		}
+
+		if !c.LastTransitionTime.Equal(&pinned) {
+			t.Fatalf("%s churned: %v", name, c.LastTransitionTime)
+		}
+	}
+}
+
+func TestGPGConditionsKeepObservationAcrossPasses_K32(t *testing.T) {
+	f := newGPGFixture(t)
+	f.reconcile()
+
+	// A pass that reset the conditions to Unknown and back to True would
+	// stamp the current time over this pinned one.
+	pinned := metav1.NewTime(f.now.Add(-24 * time.Hour))
+	f.pinGPGConditions(pinned)
+	requireGPGObservationKept(t, f.reconcile(), pinned)
+
+	// A provider blip before any step re-evaluates the conditions keeps them.
+	f.r.Transport = f.failAdminLookup()
+
+	got := f.reconcile()
+	if gpgReady(got) {
+		t.Fatal("expected the provider error to fail the pass")
+	}
+
+	requireGPGObservationKept(t, got, pinned)
 }

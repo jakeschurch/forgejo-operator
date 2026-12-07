@@ -88,6 +88,15 @@ spec:
             - message: accountType is immutable
               rule: '(has(self.accountType) ? self.accountType : ''Robot'') == (has(oldSelf.accountType)
                 ? oldSelf.accountType : ''Robot'')'
+            - message: providerNamespace is immutable
+              rule: has(self.providerNamespace) == has(oldSelf.providerNamespace)
+                && (!has(self.providerNamespace) || self.providerNamespace == oldSelf.providerNamespace)
+            - message: scopes are immutable; create a new resource to change them
+              rule: has(self.scopes) == has(oldSelf.scopes) && (!has(self.scopes)
+                || self.scopes == oldSelf.scopes)
+            - message: secretName is immutable; create a new resource to change it
+              rule: has(self.secretName) == has(oldSelf.secretName) && (!has(self.secretName)
+                || self.secretName == oldSelf.secretName)
           status:
             properties:
               conditions:

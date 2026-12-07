@@ -39,4 +39,15 @@ spec:
       ports:
         - { protocol: UDP, port: 53 }
         - { protocol: TCP, port: 53 }
+{{- if .Values.networkPolicy.mirrorEgress.enabled }}
+    # Push-mirror destination guard reads refs from the public git host.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: {{ toYaml .Values.networkPolicy.mirrorEgress.except | nindent 14 }}
+      ports:
+{{- range .Values.networkPolicy.mirrorEgress.ports }}
+        - { protocol: TCP, port: {{ . }} }
+{{- end }}
+{{- end }}
 {{- end }}

@@ -98,6 +98,13 @@ func (c *Client) do(ctx context.Context, method, path string, in, out any, authe
 	if err != nil {
 		return errors.New("invalid Forgejo API path")
 	}
+	// A POST creates: after a lost response or a 5xx it may already have, and
+	// a second one would create twice or fail as a duplicate.
+	retries := c.retries
+	if method == http.MethodPost {
+		retries = 0
+	}
+
 	for attempt := 0; ; attempt++ {
 		if err := c.waitRate(ctx); err != nil {
 			return err
@@ -113,7 +120,7 @@ func (c *Client) do(ctx context.Context, method, path string, in, out any, authe
 		}
 		resp, doErr := c.http.Do(req)
 		if doErr != nil {
-			if attempt < c.retries && ctx.Err() == nil {
+			if attempt < retries && ctx.Err() == nil {
 				if err := wait(ctx, attempt, 0); err != nil {
 					return err
 				}
@@ -126,7 +133,10 @@ func (c *Client) do(ctx context.Context, method, path string, in, out any, authe
 		if readErr != nil {
 			return errors.New("read Forgejo API response")
 		}
-		if (resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500) && attempt < c.retries {
+
+		transient := resp.StatusCode == http.StatusTooManyRequests ||
+			resp.StatusCode >= 500
+		if transient && attempt < retries {
 			retryAfter, _ := strconv.Atoi(resp.Header.Get("Retry-After"))
 			if err := wait(ctx, attempt, time.Duration(retryAfter)*time.Second); err != nil {
 				return err

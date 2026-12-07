@@ -45,6 +45,8 @@ func collaboratorProviderFixture(providerHome, objectNamespace, providerNamespac
 				Spec: forgev1.ForgejoProviderSpec{
 					URL:            "https://forgejo.invalid",
 					TokenSecretRef: corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "forgejo-operator-admin"}, Key: "token"},
+					// Cross-namespace use needs the provider's opt-in.
+					AllowedNamespaces: []string{"kargo"},
 				},
 			},
 		).Build()

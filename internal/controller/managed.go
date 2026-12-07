@@ -48,11 +48,27 @@ func (r *managedReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 	if spec == nil {
 		return ctrl.Result{}, errors.New("unsupported managed object")
 	}
-	api, err := r.providerClient(ctx, providerNS(object.GetNamespace(), *spec), spec.ProviderRef)
+
+	if !object.GetDeletionTimestamp().IsZero() {
+		// A push mirror is found by its destination URL without a recorded id.
+		_, isMirror := object.(*forgev1.ForgejoPushMirror)
+
+		removeRemote := func(api *forgeapi.Client) error {
+			return r.deleteRemoteAndSecrets(ctx, api, object, status)
+		}
+
+		return r.finalize(ctx, finalization{
+			object: object, spec: spec, status: status,
+			isFoundWithoutID: isMirror, removeRemote: removeRemote,
+		})
+	}
+
+	api, err := r.commonProviderClient(ctx, object, *spec)
 	if err == nil {
 		err = r.ensureUniqueOwner(ctx, object)
 	}
-	if err == nil && object.GetDeletionTimestamp().IsZero() {
+
+	if err == nil {
 		if spec.DeletionPolicy == forgev1.DeletionPolicyDelete && !contains(object.GetFinalizers(), finalizer) {
 			object.SetFinalizers(append(object.GetFinalizers(), finalizer))
 			if err = r.Update(ctx, object); err != nil {
@@ -61,7 +77,13 @@ func (r *managedReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 		}
 		var id string
 		id, err = r.reconcile(ctx, api, object)
-		if err == nil && id != "" {
+		// Record the id as soon as the remote object exists, even on a failed
+		// pass: deletion is gated on it. On failure only a positive numeric
+		// id proves that; arms also return names, or "0" for a failed create.
+		numeric, _ := strconv.ParseInt(id, 10, 64)
+		isRecorded := err == nil && id != ""
+
+		if isRecorded || numeric > 0 {
 			status.RemoteID = id
 			status.GeneratedSecrets = generatedSecretRefs(object)
 		}
@@ -71,30 +93,6 @@ func (r *managedReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 			// id that no longer resolves.
 			status.RemoteID = ""
 		}
-	} else if err == nil {
-		if contains(object.GetFinalizers(), finalizer) {
-			if spec.DeletionPolicy == forgev1.DeletionPolicyDelete {
-				err = r.deleteRemote(ctx, api, object, status.RemoteID)
-				if err == nil {
-					for _, ref := range status.GeneratedSecrets {
-						secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: ref.Name, Namespace: object.GetNamespace()}}
-						if deleteErr := r.Delete(ctx, secret); deleteErr != nil && !apierrors.IsNotFound(deleteErr) {
-							err = deleteErr
-							break
-						}
-					}
-				}
-			}
-			if err == nil {
-				object.SetFinalizers(remove(object.GetFinalizers(), finalizer))
-				return ctrl.Result{}, r.Update(ctx, object)
-			}
-		}
-		if err == nil {
-			return ctrl.Result{}, nil
-		}
-		// A failed remote delete keeps the finalizer: report it and retry, or the
-		// object sits in Terminating with nothing saying why.
 	}
 	setStatus(status, object.GetGeneration(), err)
 	if updateErr := r.Status().Update(ctx, object); updateErr != nil && !apierrors.IsNotFound(updateErr) {
@@ -106,6 +104,33 @@ func (r *managedReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 	return ctrl.Result{RequeueAfter: 10 * time.Minute}, nil
 }
 
+// deleteRemoteAndSecrets removes the remote object, then the generated Secrets.
+func (r *managedReconciler) deleteRemoteAndSecrets(
+	ctx context.Context,
+	api *forgeapi.Client,
+	object client.Object,
+	status *forgev1.CommonStatus,
+) error {
+	// An orphaned robot user keeps working, so it keeps its password too.
+	if keepsRobotUser(ctx, object) {
+		return nil
+	}
+
+	err := r.deleteRemote(ctx, api, object, status.RemoteID)
+	if err != nil {
+		return err
+	}
+
+	for _, ref := range status.GeneratedSecrets {
+		err := r.deleteOwnedSecret(ctx, object, ref.Name)
+		if err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
 func managedFields(object client.Object) (*forgev1.CommonSpec, *forgev1.CommonStatus) {
 	switch v := object.(type) {
 	case *forgev1.ForgejoTeam:
@@ -113,7 +138,8 @@ func managedFields(object client.Object) (*forgev1.CommonSpec, *forgev1.CommonSt
 	case *forgev1.ForgejoMembership:
 		return &v.Spec.CommonSpec, &v.Status
 	case *forgev1.ForgejoRobotAccount:
-		return &v.Spec.CommonSpec, &v.Status
+		return &v.Spec.CommonSpec, &v.Status.CommonStatus
+
 	case *forgev1.ForgejoAccessToken:
 		return &v.Spec.CommonSpec, &v.Status
 	case *forgev1.ForgejoCollaborator:
@@ -186,6 +212,10 @@ func (r *managedReconciler) generatedSecret(ctx context.Context, object client.O
 	}
 	var current *corev1.Secret
 	if err == nil {
+		if err := r.claimSecret(ctx, &existing, object); err != nil {
+			return nil, err
+		}
+
 		current = &existing
 	}
 	owner := metav1.OwnerReference{
@@ -199,6 +229,7 @@ func (r *managedReconciler) generatedSecret(ctx context.Context, object client.O
 	// Generated credentials outlive orphaned CRs. A finalizer explicitly deletes
 	// them only after successful remote deletion.
 	secret.OwnerReferences = nil
+	secret.Annotations[secretOwnerAnnotation] = secretOwner(object)
 	if changed {
 		if current == nil {
 			err = r.Create(ctx, secret)
@@ -208,6 +239,24 @@ func (r *managedReconciler) generatedSecret(ctx context.Context, object client.O
 		}
 	}
 	return secret, err
+}
+
+// addPushAllowlist sends the push allowlist only when the spec declares it:
+// Forgejo's PATCH keeps omitted fields, so an undeclared allowlist (field
+// absent, no deploy keys) leaves a hand-set one alone, and an explicit [] is
+// sent as disabled to clear it. The field names are Forgejo's API.
+func addPushAllowlist(
+	payload map[string]any,
+	spec *forgev1.BranchProtectionSpec,
+) {
+	users, deployKeys := spec.PushAllowlistUsers, spec.PushAllowlistDeployKeys
+	if users == nil && !deployKeys {
+		return
+	}
+
+	payload["enable_push_whitelist"] = len(users) > 0 || deployKeys
+	payload["push_whitelist_usernames"] = append([]string{}, users...)
+	payload["push_whitelist_deploy_keys"] = deployKeys
 }
 
 func (r *managedReconciler) reconcile(ctx context.Context, api *forgeapi.Client, object client.Object) (string, error) {
@@ -240,13 +289,19 @@ func (r *managedReconciler) reconcile(ctx context.Context, api *forgeapi.Client,
 			}
 			id = created.ID
 		} else if err := api.Do(ctx, http.MethodPatch, "teams/"+strconv.FormatInt(id, 10), payload, nil); err != nil {
-			return "", err
+			return strconv.FormatInt(id, 10), err
 		}
 		for _, repo := range v.Spec.Repositories {
 			if err := api.Do(ctx, http.MethodPut, fmt.Sprintf("teams/%d/repos/%s/%s", id, esc(v.Spec.Organization), esc(repo)), nil, nil); err != nil {
-				return "", err
+				// The team exists: report its id so deletion can find it.
+				return strconv.FormatInt(id, 10), err
 			}
 		}
+
+		if err := pruneTeamRepos(ctx, api, v, id); err != nil {
+			return "", err
+		}
+
 		return strconv.FormatInt(id, 10), nil
 	case *forgev1.ForgejoMembership:
 		if len(v.Spec.Teams) == 0 {
@@ -263,24 +318,16 @@ func (r *managedReconciler) reconcile(ctx context.Context, api *forgeapi.Client,
 				return "", err
 			}
 		}
-		return v.Spec.Organization + "/" + v.Spec.Username, nil
-	case *forgev1.ForgejoRobotAccount:
-		name := v.Spec.PasswordSecretName
-		if name == "" {
-			name = v.Name + "-password"
-		}
-		secret, err := r.generatedSecret(ctx, v, name, "password", v.Spec.RotationNonce)
-		if err != nil {
+
+		if err := pruneMembershipTeams(ctx, api, v); err != nil {
 			return "", err
 		}
-		var remote struct {
-			ID int64 `json:"id"`
-		}
-		err = api.Do(ctx, http.MethodGet, "users/"+esc(v.Spec.Username), nil, &remote)
-		if isNotFound(err) {
-			err = api.Do(ctx, http.MethodPost, "admin/users", map[string]any{"username": v.Spec.Username, "email": v.Spec.Email, "password": string(secret.Data["password"]), "must_change_password": false, "admin": false}, &remote)
-		}
-		return strconv.FormatInt(remote.ID, 10), err
+
+		return v.Spec.Organization + "/" + v.Spec.Username, nil
+
+	case *forgev1.ForgejoRobotAccount:
+		return r.reconcileRobotAccount(ctx, api, v)
+
 	case *forgev1.ForgejoAccessToken:
 		if v.Spec.AccountType == forgev1.AccessTokenAccountHuman {
 			return r.reconcileHumanAccessToken(ctx, api, v)
@@ -292,6 +339,12 @@ func (r *managedReconciler) reconcile(ctx context.Context, api *forgeapi.Client,
 		var existing corev1.Secret
 		err := r.Get(ctx, types.NamespacedName{Namespace: v.Namespace, Name: name}, &existing)
 		exists := err == nil
+		if exists {
+			if err := r.claimSecret(ctx, &existing, v); err != nil {
+				return "", err
+			}
+		}
+
 		if err == nil && existing.Annotations[credentials.RotationNonceAnnotation] == v.Spec.RotationNonce && len(existing.Data["token"]) > 0 {
 			return v.Spec.Username + "/" + v.Spec.Name, nil
 		}
@@ -313,11 +366,22 @@ func (r *managedReconciler) reconcile(ctx context.Context, api *forgeapi.Client,
 			ID   int64  `json:"id"`
 			SHA1 string `json:"sha1"`
 		}
-		path := "users/" + esc(v.Spec.Username) + "/tokens"
-		if err := api.DoBasic(ctx, http.MethodPost, path, v.Spec.Username, password, map[string]any{"name": v.Spec.Name, "scopes": v.Spec.Scopes}, &created); err != nil {
+		if err := mintRobotToken(ctx, api, v, password, &created); err != nil {
 			return "", err
 		}
-		secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: v.Namespace, Annotations: map[string]string{credentials.RotationNonceAnnotation: v.Spec.RotationNonce}}, Type: corev1.SecretTypeOpaque, Data: map[string][]byte{"token": []byte(created.SHA1)}}
+
+		secret := &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      name,
+				Namespace: v.Namespace,
+				Annotations: map[string]string{
+					credentials.RotationNonceAnnotation: v.Spec.RotationNonce,
+					secretOwnerAnnotation:               secretOwner(v),
+				},
+			},
+			Type: corev1.SecretTypeOpaque,
+			Data: map[string][]byte{"token": []byte(created.SHA1)},
+		}
 		if exists {
 			secret.ResourceVersion = existing.ResourceVersion
 			err = r.Update(ctx, secret)
@@ -399,14 +463,8 @@ func (r *managedReconciler) reconcile(ctx context.Context, api *forgeapi.Client,
 	case *forgev1.ForgejoBranchProtection:
 		path := repoPath(v.Spec.Owner, v.Spec.Repository) + "/branch_protections/" + esc(v.Spec.Branch)
 		payload := map[string]any{"branch_name": v.Spec.Branch, "required_approvals": v.Spec.RequiredApprovals, "status_check_contexts": append([]string{}, v.Spec.RequiredStatusContexts...), "enable_status_check": len(v.Spec.RequiredStatusContexts) > 0, "enable_push": v.Spec.EnablePush, "enable_merge_whitelist": v.Spec.EnableMerge}
-		// Only send the push allowlist when one is declared, so the request stays
-		// byte-identical for every rule that does not use it. The field names are
-		// Forgejo's API; the allowlist is enable_push_whitelist and friends.
-		if len(v.Spec.PushAllowlistUsers) > 0 || v.Spec.PushAllowlistDeployKeys {
-			payload["enable_push_whitelist"] = true
-			payload["push_whitelist_usernames"] = append([]string{}, v.Spec.PushAllowlistUsers...)
-			payload["push_whitelist_deploy_keys"] = v.Spec.PushAllowlistDeployKeys
-		}
+		addPushAllowlist(payload, &v.Spec)
+
 		var remote map[string]any
 		err := api.Do(ctx, http.MethodGet, path, nil, &remote)
 		if isNotFound(err) {
@@ -485,6 +543,11 @@ func (r *managedReconciler) deleteRemote(ctx context.Context, api *forgeapi.Clie
 		}
 		return r.deleteRobotAccessToken(ctx, api, token)
 	}
+
+	if keepsRobotUser(ctx, object) {
+		return nil
+	}
+
 	var path string
 	switch v := object.(type) {
 	case *forgev1.ForgejoTeam:

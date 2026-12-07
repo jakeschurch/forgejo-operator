@@ -76,6 +76,49 @@ class RolloutContractTest(unittest.TestCase):
         state_crd = yaml.safe_load((CHART / "crds/forgejo.jakeschurch.com_forgejogpgkeystates.yaml").read_text())
         self.assertEqual(state_crd["spec"]["scope"], "Cluster")
 
+    def render(self, *args):
+        output = subprocess.check_output(["helm", "template", "test", str(CHART), *args], text=True)
+        return [doc for doc in yaml.safe_load_all(output) if doc]
+
+    def test_secure_metrics_rbac_and_servicemonitor_K20(self):
+        for secure in ("true", "false"):
+            with self.subTest(secure=secure):
+                documents = self.render("--set", f"metrics.secure={secure}",
+                                        "--set", "serviceMonitor.enabled=true")
+                role = next(d for d in documents if d["kind"] == "ClusterRole"
+                            and d["metadata"]["name"] == "forgejo-operator")
+                granted = {(group, resource) for rule in role["rules"] if "create" in rule["verbs"]
+                           for group in rule["apiGroups"] for resource in rule["resources"]}
+                for want in (("authentication.k8s.io", "tokenreviews"),
+                             ("authorization.k8s.io", "subjectaccessreviews")):
+                    self.assertEqual(want in granted, secure == "true", want)
+                endpoint = next(d for d in documents if d["kind"] == "ServiceMonitor")["spec"]["endpoints"][0]
+                if secure == "true":
+                    self.assertEqual(endpoint["scheme"], "https")
+                    self.assertEqual(endpoint["bearerTokenFile"],
+                                     "/var/run/secrets/kubernetes.io/serviceaccount/token")
+                    self.assertEqual(endpoint["tlsConfig"], {"insecureSkipVerify": True})
+                else:
+                    self.assertEqual(endpoint["scheme"], "http")
+                    self.assertNotIn("bearerTokenFile", endpoint)
+
+    def test_mirror_egress_K11(self):
+        def mirror_rules(*args):
+            policy = next(d for d in self.render(*args) if d["kind"] == "NetworkPolicy")
+            return [r for r in policy["spec"]["egress"]
+                    if any("ipBlock" in peer and peer["ipBlock"]["cidr"] == "0.0.0.0/0" for peer in r["to"])]
+
+        rules = mirror_rules()
+        self.assertEqual(len(rules), 1)
+        self.assertEqual(rules[0]["ports"], [{"protocol": "TCP", "port": 443}])
+        self.assertEqual(rules[0]["to"][0]["ipBlock"]["except"], [
+            "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "169.254.0.0/16"])
+        custom = mirror_rules("--set", "networkPolicy.mirrorEgress.ports={443,22}",
+                              "--set", "networkPolicy.mirrorEgress.except={10.0.0.0/8}")
+        self.assertEqual([p["port"] for p in custom[0]["ports"]], [443, 22])
+        self.assertEqual(custom[0]["to"][0]["ipBlock"]["except"], ["10.0.0.0/8"])
+        self.assertEqual(mirror_rules("--set", "networkPolicy.mirrorEgress.enabled=false"), [])
+
 
 if __name__ == "__main__":
     unittest.main()

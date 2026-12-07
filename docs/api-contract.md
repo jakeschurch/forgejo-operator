@@ -1,20 +1,85 @@
 # API contract
 
-Every managed resource has a mandatory `providerRef`. Provider, owner, and
-remote name fields are immutable. Existing objects are adopted by their natural
+Every managed resource has a mandatory `providerRef`. Provider (`providerRef` and
+`providerNamespace`), owner, and remote name fields are immutable. Existing objects are adopted by their natural
 key and declared fields are authoritative; unspecified remote fields and child
-objects are preserved. Collections are pruned only with `prune: true`.
+objects are preserved. Collections are pruned only with `prune: true`: a
+`ForgejoTeam` then removes repositories missing from `spec.repositories` (unless
+`includesAllRepositories`), and a `ForgejoMembership` with at least one declared
+team removes the user from the organization's other teams, except `Owners`,
+which is never pruned (it would demote an organization owner). Names compare
+case-insensitively.
 
 `deletionPolicy` defaults to `Orphan`. `Delete` adds a finalizer and removes the
 remote object before generated Secrets. Orphaning retains generated Secrets.
+Deletion is decided before any provider access: an `Orphan` object, or a
+`Delete` object with no recorded `status.remoteID` (push mirrors excepted, they
+are found by destination URL), releases its finalizer without a provider. A
+`Delete` object whose provider, token Secret or authorization is unusable keeps
+its finalizer, reports `Ready=False, reason=ProviderUnavailable` and retries with
+backoff; set `deletionPolicy: Orphan` to release it without deleting remotely.
+
+Two CRs of one kind that declare the same remote object do not both manage it,
+in any namespace. The remote object is identified by the provider's `spec.url`
+(scheme and host lowercased, trailing slash dropped) plus the natural key, so
+two providers pointing at one instance share claims and the provider's name
+does not matter. A claim that has recorded `status.remoteID` outranks one that
+never reconciled; among those, the oldest live claim (`creationTimestamp`, then
+namespace and name) reconciles; newer claims report `Ready=False` ("already claimed by")
+until it goes. Only a live peer counts: one that is not terminating, whose
+provider can be read and authorizes it (`allowedNamespaces`, or for
+`ForgejoSSHKey` the `sshKeys` policy). A `Delete` CR being deleted while such a
+peer still declares its remote object releases its finalizer **without**
+deleting it, because the peer will adopt it. A peer that can never act (unreadable
+or unauthorized provider) neither wins a claim nor blocks a delete or an SSH
+key revocation. This makes a GitOps rename (new CR created, old one pruned) safe.
+One Forgejo instance reachable under two URLs (for example the in-cluster Service
+and the public host) is two identities to this check and is not detected: point
+every provider for one instance at the same `spec.url`.
 Generated values are stable and rotate only when `rotationNonce` changes.
+Every generated Secret carries the `forgejo.jakeschurch.com/rotation-nonce`
+annotation, which marks it as the operator's, and `forgejo.jakeschurch.com/owner:
+<Kind>/<name>` naming the CR (same namespace) it was generated for. An existing
+Secret of the same name without the marker, or owned by another CR, is never
+overwritten (the CR reports `SecretNotOwned`) and never deleted by this CR. A
+marked Secret without an owner predates the owner annotation; the first CR that
+reconciles it claims it and stamps the annotation.
+
+`ForgejoProvider.spec.requestTimeout` is a Go duration the apiserver validates
+(at most `5m`; unset or `0s` means 15s).
+
+`visibility` is an enum: `public` or `private` on a repository, and also `limited`
+on an organization. Other spellings (`Private`) are rejected rather than treated as
+public.
 
 Status exposes remote ID, observed generation, generated Secret references,
 last reconciliation time, and `Ready`, `Synced`, and `Degraded` conditions.
+`status.remoteID` is recorded as soon as the remote object is known to exist,
+even when a later step of the same pass fails, because deletion is gated on it.
 Credentials are never copied to specs, status, events, or logs.
 
 The operator watches all namespaces, but all Secret references are resolved in
 the custom resource's namespace.
+
+**Staged (K5):** this release accepts `spec.allowedNamespaces` but does not
+enforce it yet, so providers can list their tenant namespaces first. The next
+release enforces it as follows.
+
+**BREAKING (K5, next release):** a CR that names a provider in another namespace
+(`spec.providerNamespace`) is refused with `Ready=False,
+reason=ProviderNotAuthorized`, and makes no Forgejo request, unless that
+provider lists the CR's namespace in `spec.allowedNamespaces` (exact names, no
+wildcards). The provider's own namespace is always allowed. This applies to
+organizations, repositories and every kind with `providerNamespace`;
+`ForgejoSSHKey` and `ForgejoGPGKey` keep their own `sshKeys`/`gpgKeys`
+allowlists, and human access tokens must share the provider's namespace. A
+refused CR with `deletionPolicy: Delete` keeps its finalizer on deletion
+(`ProviderUnavailable`); `Orphan` releases. A CR its provider does not authorize
+never wins a claim and does not count as a peer that declares the remote object,
+so it cannot keep a `Delete` CR from deleting it. Before enforcing, live CRs in
+`argo`, `argocd`, `backstage` and `fleet-tuner` reference `providerNamespace:
+forgejo`, so the `forgejo/code-jakeschurch` provider needs
+`allowedNamespaces: [argo, argocd, backstage, fleet-tuner]`.
 
 ## User signing keys
 
@@ -81,8 +146,9 @@ the CR with `deletionPolicy: Delete` to remove all its managed public keys. Stat
 `KeyRegistered`, `EmailVerified` and the live public key IDs for humans. It never
 authorizes registration, rotation or deletion.
 
-Omit `rotation.after` to disable automatic rotation. Both durations must be
-positive; the grace defaults to 24h. A pending private key is persisted under the
+Omit `rotation.after` to disable automatic rotation. Both are Go durations
+the apiserver validates (`after` at least `1h`, `gracePeriod` at least `1m`; `90d`
+is rejected, write `2160h`); the grace defaults to 24h. A pending private key is persisted under the
 reserved `forgejoPendingPrivateKey` data key before registration; promotion
 atomically replaces the four outputs. The protected state stores the rotation
 clock and retirement deadlines **before** promotion. The
@@ -214,6 +280,19 @@ it is never deleted and recreated, because a new key row is unverified.
 fingerprint Forgejo already holds for another account or as a deploy key
 reports `Ready=False, reason=KeyInUse`. `deletionPolicy` defaults to `Orphan`;
 `Delete` removes only the recorded key while it still carries the fingerprint.
+That removal only reduces access, so it needs the provider but not current
+`sshKeys` authorization.
+
+Withdrawing authorization withdraws the key, as for GPG keys, whatever the
+`deletionPolicy`. When the provider no longer lists the user in
+`sshKeys.allowedUsers` (or the CR's namespace in `sshKeys.allowedNamespaces`),
+the first such observation is recorded in `status.unauthorizedSince`; a second
+one at least 60 seconds later deletes the recorded key (only the key with
+`status.remoteID` that still carries the declared fingerprint, and not while a
+live peer CR that the `sshKeys` policy authorizes declares it) and clears `status.remoteID`. Promotion of the user to site administrator deletes it at
+once. An authorized or indeterminate observation (for example a failed API
+call) resets the debounce. This also removes a key the user had registered
+before the CR adopted it, and its ownership proof is lost with it.
 
 ```yaml
 apiVersion: forgejo.jakeschurch.com/v1alpha1
@@ -250,6 +329,29 @@ is removed from the account. Forgejo verifies commit signatures when they are
 displayed, so commits already pushed show as Verified afterwards. Forgejo before
 17 does not report `verified` over the API; the condition is then
 `Unknown, reason=VerificationNotReported`.
+
+## Push mirrors
+
+Before creating a push mirror or rotating its credential, the operator reads the
+advertised refs of the destination URL (for example `https://github.com/...`) from
+the operator pod. The pod therefore needs egress to the destination; otherwise the
+mirror stays `Ready=False` with reason `DestinationRefsUnreadable`. The chart's
+NetworkPolicy allows this through `networkPolicy.mirrorEgress` (default enabled):
+TCP `ports` (default 443) to `0.0.0.0/0` except RFC1918, `100.64.0.0/10`,
+`169.254.0.0/16` and any extra CIDRs in `networkPolicy.mirrorEgress.except`. The
+trade-off is that the pod can reach any public host on those ports; in-cluster
+egress stays closed. Add your pod and service CIDRs to `except` when they are not
+RFC1918. Disable the value and allow specific destinations yourself to lock down.
+
+## Deploy keys
+
+A `ForgejoDeployKey` is identified by `owner`, `repository` and `title`, and its
+`publicKeySecretRef` (which Secret and key hold the public key) is immutable. The
+operator refuses to swap the key behind an existing title ("adopted deploy key
+differs"), so a replacement key needs a new `ForgejoDeployKey` (new title and Secret
+reference); delete the old resource to de-authorize the old key. The reference is
+frozen, but the schema cannot see the Secret's contents: rewriting the public key
+inside the same Secret is still refused by the controller, not by the apiserver.
 
 ## Repository merge detection
 
@@ -306,6 +408,38 @@ that token is removed in Forgejo. Removing a username from the allowlist degrade
 the CR but neither revokes the token nor deletes its Secret. An existing Secret
 without the operator's rotation annotation is refused rather than overwritten.
 
+## Robot accounts
+
+`ForgejoRobotAccount` creates the user with the password in its generated Secret.
+Whenever that Secret is regenerated (a `rotationNonce` change, or the Secret was
+deleted) the new password is pushed with `PATCH admin/users/{username}`; the
+Secret's `forgejo.jakeschurch.com/password-applied` annotation records the
+password Forgejo holds, so an applied password costs no request. A site
+administrator's password is never changed: a site administrator is never adopted
+(`Ready=False`, reason `AdoptionRefused`).
+
+An existing non-administrator user is adopted read-only: its password is pushed
+only when the operator created the user (`status.createdUser`), or when the CR
+sets `spec.managePassword: true`. That field is credential policy: it lets the
+operator reset that Forgejo user's password to the Secret's value. Robots created
+before provenance was recorded need it to get rotation sync. Anyone who can write
+a `ForgejoRobotAccount` can also set it, so RBAC on who may write robot CRs is
+what keeps a tenant off another user's account. Without it, an adopted user's Secret password is never
+sent and may not authenticate.
+
+An existing non-administrator user is adopted, but only a user the operator
+created (`status.createdUser`) is deleted under `deletionPolicy: Delete`. Deleting
+the CR of an adopted user, or of a robot created before provenance was recorded,
+releases the finalizer and orphans the user.
+
+For both account types, `scopes` and `secretName` are immutable: the token is
+minted once with them and never re-converged, so an edit would report Ready while
+the live token kept the old scopes. To change either, create a new
+`ForgejoAccessToken` (and delete the old one). A rotation (`rotationNonce` change)
+revokes the current token before minting its replacement, because Forgejo rejects a
+second token with the same name. If the mint then fails, consumers hold a revoked
+token until a later reconcile succeeds; that outage window remains.
+
 ## Access tokens for robots
 
 The same endpoints authenticate as the robot, with the password Secret of the
@@ -313,9 +447,29 @@ The same endpoints authenticate as the robot, with the password Secret of the
 too. A rotation or `deletionPolicy: Delete` revokes the robot's token named
 `spec.name`, since the operator owns that account. The name is resolved to an id by
 listing the account's tokens, because Forgejo reads a numeric path segment as an id.
+If the name is already used but no Secret holds that token's value (the Secret was
+deleted, or a mint response was lost), Forgejo's 400 is answered by revoking that
+token and minting once more. The API client never retries a `POST`.
 
 `deletionPolicy: Delete` needs that password to be available. If the account no
 longer exists its tokens are gone and deletion succeeds. Otherwise, without a usable
 password (the robot CR or its Secret was removed, and the account was orphaned), the
 CR stays `Degraded` and retries; set `deletionPolicy: Orphan` to keep the token and
 let it go.
+
+## Branch protections
+
+The push allowlist is managed only when the spec declares it. With
+`pushAllowlistUsers` absent and `pushAllowlistDeployKeys` unset, the allowlist
+fields are not sent and an allowlist set by hand in Forgejo stays as it is.
+Otherwise `pushAllowlistUsers` and `pushAllowlistDeployKeys` are authoritative:
+an explicit `pushAllowlistUsers: []` is sent as `enable_push_whitelist: false`
+with no users and switches a previously declared (or hand-set) allowlist off.
+Removing the field instead of setting `[]` leaves the last allowlist in force.
+
+## Push mirrors
+
+Forgejo has no API to edit a push mirror (only create, read, delete and sync), so
+`interval` and `syncOnCommit` are immutable; to change them, delete the mirror and
+recreate the resource. A mirror is identified by the `remote_name` recorded in
+`status.remoteID`, falling back to an exact `destinationURL` match.

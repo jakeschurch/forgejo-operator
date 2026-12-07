@@ -18,11 +18,6 @@ import (
 // deleted Secret always reaches Forgejo, and an applied one costs no request.
 const passwordAppliedAnnotation = "forgejo.jakeschurch.com/password-applied"
 
-// managePasswordAnnotation, "true" on a ForgejoRobotAccount, lets the operator
-// push the Secret password to a user it did not create (status.createdUser
-// false): robots made before provenance was recorded opt in to rotation sync.
-const managePasswordAnnotation = "forgejo.jakeschurch.com/manage-password"
-
 func (r *managedReconciler) reconcileRobotAccount(
 	ctx context.Context,
 	api *forgeapi.Client,
@@ -86,7 +81,7 @@ func (r *managedReconciler) reconcileRobotAccount(
 
 	// An adopted user is read-only: resetting its password would hand the
 	// CR author someone else's account.
-	case !v.Status.CreatedUser && v.Annotations[managePasswordAnnotation] != "true":
+	case !v.Status.CreatedUser && !v.Spec.ManagePassword:
 		return strconv.FormatInt(remote.ID, 10), nil
 
 	default:

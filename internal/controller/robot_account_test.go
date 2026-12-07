@@ -19,14 +19,14 @@ func TestRobotPasswordPushedOnlyForManagedUsers_K9(t *testing.T) {
 	cases := []struct {
 		name          string
 		isCreatedUser bool
-		annotations   map[string]string
+		isManaged     bool
 		shouldPatch   bool
 	}{
 		{name: "adopted user without opt-in", shouldPatch: false},
 		{name: "operator-created user", isCreatedUser: true, shouldPatch: true},
 		{
-			name:        "adopted user with opt-in annotation",
-			annotations: map[string]string{managePasswordAnnotation: "true"},
+			name:        "adopted user with managePassword",
+			isManaged:   true,
 			shouldPatch: true,
 		},
 	}
@@ -39,13 +39,13 @@ func TestRobotPasswordPushedOnlyForManagedUsers_K9(t *testing.T) {
 
 			robot := &forgev1.ForgejoRobotAccount{
 				ObjectMeta: metav1.ObjectMeta{
-					Name:        "alice",
-					Namespace:   "argo",
-					Annotations: tc.annotations,
+					Name:      "alice",
+					Namespace: "argo",
 				},
 				Spec: forgev1.RobotAccountSpec{
-					CommonSpec: forgev1.CommonSpec{ProviderRef: "default"},
-					Username:   "alice",
+					CommonSpec:     forgev1.CommonSpec{ProviderRef: "default"},
+					Username:       "alice",
+					ManagePassword: tc.isManaged,
 				},
 				Status: forgev1.RobotAccountStatus{
 					CreatedUser: tc.isCreatedUser,

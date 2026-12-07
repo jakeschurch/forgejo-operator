@@ -174,6 +174,11 @@ type RobotAccountSpec struct {
 	Email              string `json:"email,omitempty"`
 	PasswordSecretName string `json:"passwordSecretName,omitempty"`
 	RotationNonce      string `json:"rotationNonce,omitempty"`
+	// ManagePassword lets the operator push the Secret password to a user it
+	// did not create (status.createdUser false), so a robot made before
+	// provenance was recorded gets rotation sync. It resets that Forgejo
+	// user's password; site administrators are never adopted.
+	ManagePassword bool `json:"managePassword,omitempty"`
 }
 
 // AccessTokenAccountType says which kind of account a ForgejoAccessToken mints for.

@@ -45,6 +45,13 @@ spec:
                 type: string
               email:
                 type: string
+              managePassword:
+                description: |-
+                  ManagePassword lets the operator push the Secret password to a user it
+                  did not create (status.createdUser false), so a robot made before
+                  provenance was recorded gets rotation sync. It resets that Forgejo
+                  user's password; site administrators are never adopted.
+                type: boolean
               passwordSecretName:
                 type: string
               providerNamespace:

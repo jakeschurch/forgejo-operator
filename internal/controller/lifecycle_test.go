@@ -1180,6 +1180,10 @@ func allowNamespaces(
 // K5: a CR may only use a provider in another namespace when that provider
 // lists the CR's namespace; otherwise no request reaches Forgejo.
 func TestProviderNamespaceRequiresOptIn_K5(t *testing.T) {
+	if !enforceProviderNamespaces {
+		t.Skip("K5 refusal ships disabled; providers list namespaces first")
+	}
+
 	cases := []struct {
 		name          string
 		namespace     string
@@ -1239,6 +1243,10 @@ func TestProviderNamespaceRequiresOptIn_K5(t *testing.T) {
 
 // K5: an unauthorized Delete-policy CR keeps its finalizer and says why.
 func TestUnauthorizedProviderBlocksDelete_K5(t *testing.T) {
+	if !enforceProviderNamespaces {
+		t.Skip("K5 refusal ships disabled; providers list namespaces first")
+	}
+
 	now := metav1.Now()
 	repo := claimRepo("argo", "repo", "forgejo", time.Now())
 	repo.Finalizers = []string{finalizer}

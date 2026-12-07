@@ -61,7 +61,11 @@ Credentials are never copied to specs, status, events, or logs.
 The operator watches all namespaces, but all Secret references are resolved in
 the custom resource's namespace.
 
-**BREAKING (K5):** a CR that names a provider in another namespace
+**Staged (K5):** this release accepts `spec.allowedNamespaces` but does not
+enforce it yet, so providers can list their tenant namespaces first. The next
+release enforces it as follows.
+
+**BREAKING (K5, next release):** a CR that names a provider in another namespace
 (`spec.providerNamespace`) is refused with `Ready=False,
 reason=ProviderNotAuthorized`, and makes no Forgejo request, unless that
 provider lists the CR's namespace in `spec.allowedNamespaces` (exact names, no
@@ -72,7 +76,7 @@ allowlists, and human access tokens must share the provider's namespace. A
 refused CR with `deletionPolicy: Delete` keeps its finalizer on deletion
 (`ProviderUnavailable`); `Orphan` releases. A CR its provider does not authorize
 never wins a claim and does not count as a peer that declares the remote object,
-so it cannot keep a `Delete` CR from deleting it. Before deploying, live CRs in
+so it cannot keep a `Delete` CR from deleting it. Before enforcing, live CRs in
 `argo`, `argocd`, `backstage` and `fleet-tuner` reference `providerNamespace:
 forgejo`, so the `forgejo/code-jakeschurch` provider needs
 `allowedNamespaces: [argo, argocd, backstage, fleet-tuner]`.

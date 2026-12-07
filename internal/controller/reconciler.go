@@ -426,6 +426,11 @@ func (e *providerNotAuthorizedError) ConditionReason() string {
 	return "ProviderNotAuthorized"
 }
 
+// enforceProviderNamespaces gates the K5 refusal. This release ships
+// spec.allowedNamespaces so providers can list their tenants first; the next
+// release reverts this commit and refuses unlisted namespaces.
+const enforceProviderNamespaces = false
+
 // providerAllows reports whether provider serves object's namespace.
 func providerAllows(
 	provider *forgev1.ForgejoProvider,
@@ -433,7 +438,7 @@ func providerAllows(
 ) bool {
 	namespace := object.GetNamespace()
 
-	return namespace == provider.Namespace ||
+	return !enforceProviderNamespaces || namespace == provider.Namespace ||
 		slices.Contains(provider.Spec.AllowedNamespaces, namespace)
 }
 

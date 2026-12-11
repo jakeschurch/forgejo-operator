@@ -2275,6 +2275,31 @@ func branchProtectionPayload(t *testing.T, spec forgev1.BranchProtectionSpec) ma
 	return sent
 }
 
+func TestBranchProtectionFileExceptionsAndMergeAllowlist(t *testing.T) {
+	spec := forgev1.BranchProtectionSpec{Owner: "jake", Repository: "fleet-config", Branch: "main", EnableMerge: true}
+	sent := branchProtectionPayload(t, spec)
+	for _, key := range []string{"unprotected_file_patterns", "merge_whitelist_usernames", "push_whitelist_deploy_keys"} {
+		if _, present := sent[key]; present {
+			t.Fatalf("undeclared field %s sent: %#v", key, sent)
+		}
+	}
+	spec.UnprotectedFilePatterns = ptr("clusters/a.yaml;clusters/b.yaml")
+	spec.MergeAllowlistUsers = []string{"owner"}
+	sent = branchProtectionPayload(t, spec)
+	users, _ := sent["merge_whitelist_usernames"].([]any)
+	if sent["enable_push"] != false || sent["enable_merge_whitelist"] != true ||
+		sent["unprotected_file_patterns"] != *spec.UnprotectedFilePatterns || len(users) != 1 || users[0] != "owner" {
+		t.Fatalf("unexpected protection: %#v", sent)
+	}
+	spec.UnprotectedFilePatterns = ptr("")
+	spec.MergeAllowlistUsers = []string{}
+	sent = branchProtectionPayload(t, spec)
+	users, _ = sent["merge_whitelist_usernames"].([]any)
+	if sent["unprotected_file_patterns"] != "" || users == nil || len(users) != 0 {
+		t.Fatalf("explicit clears lost: %#v", sent)
+	}
+}
+
 // homelab v1: only the allowlisted bots and write deploy keys push directly;
 // everyone else, alert agents included, lands through a pull request.
 func TestBranchProtectionSendsPushAllowlist(t *testing.T) {

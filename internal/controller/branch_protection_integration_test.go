@@ -135,6 +135,8 @@ func TestIntegrationBranchProtectionPushAllowlist(t *testing.T) {
 		t.Fatal(err)
 	}
 	var protection struct {
+		Patterns            string   `json:"unprotected_file_patterns"`
+		Mergers             []string `json:"merge_whitelist_usernames"`
 		EnablePushWhitelist bool     `json:"enable_push_whitelist"`
 		Usernames           []string `json:"push_whitelist_usernames"`
 	}
@@ -144,10 +146,9 @@ func TestIntegrationBranchProtectionPushAllowlist(t *testing.T) {
 	if !protection.EnablePushWhitelist || len(protection.Usernames) != 1 || protection.Usernames[0] != bot {
 		t.Fatalf("push allowlist not reconciled: %+v", protection)
 	}
-	parent := t.TempDir()
-	push := func(user, file string) error {
+	push := func(user, file, branch string) error {
 		t.Helper()
-		directory := filepath.Join(parent, user)
+		directory := filepath.Join(t.TempDir(), user)
 		run := func(arguments ...string) ([]byte, error) {
 			command := exec.Command("git", arguments...)
 			basic := base64.StdEncoding.EncodeToString([]byte(user + ":" + integrationPassword))
@@ -161,6 +162,9 @@ func TestIntegrationBranchProtectionPushAllowlist(t *testing.T) {
 				t.Fatalf("git %v: %v: %s", step, err, out)
 			}
 		}
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(directory, file)), 0o755); err != nil {
+			t.Fatal(err)
+		}
 		if err := os.WriteFile(filepath.Join(directory, file), []byte(file+"\n"), 0600); err != nil {
 			t.Fatal(err)
 		}
@@ -169,15 +173,62 @@ func TestIntegrationBranchProtectionPushAllowlist(t *testing.T) {
 				t.Fatalf("git %v: %v: %s", step, err, out)
 			}
 		}
-		out, err := run("-C", directory, "push", "origin", "main")
+		out, err := run("-C", directory, "push", "origin", "HEAD:"+branch)
 		t.Logf("%s push: %s", user, out)
 		return err
 	}
-	if err := push(integrationAdmin, "admin.txt"); err == nil {
+	if err := push(integrationAdmin, "admin.txt", "main"); err == nil {
 		t.Fatal("a writer outside the push allowlist pushed the protected branch")
 	}
-	if err := push(bot, "bot.txt"); err != nil {
+	if err := push(bot, "bot.txt", "main"); err != nil {
 		t.Fatalf("allowlisted bot could not push: %v", err)
+	}
+	const values = "clusters/prod/values.yaml"
+	object.Spec.EnablePush = false
+	object.Spec.PushAllowlistUsers = []string{}
+	object.Spec.UnprotectedFilePatterns = ptr(values)
+	object.Spec.EnableMerge = true
+	object.Spec.MergeAllowlistUsers = []string{integrationAdmin}
+	object.Spec.RequiredApprovals = 1
+	if _, err := reconciler.reconcile(ctx, api, object); err != nil {
+		t.Fatal(err)
+	}
+	object.Spec.UnprotectedFilePatterns = nil
+	object.Spec.MergeAllowlistUsers = nil
+	if _, err := reconciler.reconcile(ctx, api, object); err != nil {
+		t.Fatal(err)
+	}
+	if err := api.Do(ctx, http.MethodGet, path+"/branch_protections/main", nil, &protection); err != nil {
+		t.Fatal(err)
+	}
+	if protection.Patterns != values || len(protection.Mergers) != 1 || protection.Mergers[0] != integrationAdmin {
+		t.Fatalf("omitted fields cleared managed values: %+v", protection)
+	}
+	if err := push(bot, values, "main"); err != nil {
+		t.Fatalf("allowed values push failed: %v", err)
+	}
+	const catalog = "margo/grants/test.yaml"
+	for _, file := range []string{catalog, values + ".backup"} {
+		if err := push(bot, file, "main"); err == nil {
+			t.Fatalf("writer pushed protected path %s", file)
+		}
+	}
+	if err := push(bot, catalog, "candidate"); err != nil {
+		t.Fatal(err)
+	}
+	anonymous := f.client(t, "")
+	if err := anonymous.DoBasic(ctx, http.MethodPost, path+"/pulls", bot, integrationPassword, map[string]any{"title": "catalog change", "head": "candidate", "base": "main"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := api.Do(ctx, http.MethodPost, path+"/pulls/1/reviews", map[string]any{"event": "APPROVED", "body": "approved"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	merge := map[string]any{"Do": "merge", "force_merge": false}
+	if err := anonymous.DoBasic(ctx, http.MethodPost, path+"/pulls/1/merge", bot, integrationPassword, merge, nil); err == nil || apiStatus(t, err) != http.StatusMethodNotAllowed {
+		t.Fatalf("expected writer merge denial, got %v", err)
+	}
+	if err := api.Do(ctx, http.MethodPost, path+"/pulls/1/merge", merge, nil); err != nil {
+		t.Fatalf("reviewed merge failed: %v", err)
 	}
 }
 

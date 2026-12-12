@@ -403,6 +403,13 @@ func (r *managedReconciler) reconcile(ctx context.Context, api *forgeapi.Client,
 	case *forgev1.ForgejoDeployKey:
 		return r.reconcileDeployKey(ctx, api, v)
 	case *forgev1.ForgejoWebhook:
+		path := hookBase(v.Spec.Owner, v.Spec.Repository)
+
+		id, err := findWebhook(ctx, api, path, v.Spec.URL, v.Status.RemoteID)
+		if err != nil {
+			return "", err
+		}
+
 		secret := ""
 		if v.Spec.SecretRef != nil {
 			var err error
@@ -421,14 +428,6 @@ func (r *managedReconciler) reconcile(ctx context.Context, api *forgeapi.Client,
 			}
 			secret = string(generated.Data["secret"])
 		}
-		path := hookBase(v.Spec.Owner, v.Spec.Repository)
-		var hooks []struct {
-			ID     int64             `json:"id"`
-			Config map[string]string `json:"config"`
-		}
-		if err := api.Do(ctx, http.MethodGet, path, nil, &hooks); err != nil {
-			return "", err
-		}
 		active := true
 		if v.Spec.Active != nil {
 			active = *v.Spec.Active
@@ -444,16 +443,39 @@ func (r *managedReconciler) reconcile(ctx context.Context, api *forgeapi.Client,
 				"secret":       secret,
 			},
 		}
-		for _, hook := range hooks {
-			if hook.Config["url"] == v.Spec.URL {
-				return strconv.FormatInt(hook.ID, 10), api.Do(ctx, http.MethodPatch, path+"/"+strconv.FormatInt(hook.ID, 10), payload, nil)
+		if id != "" {
+			// A failed first PATCH does not establish a claim for deletion.
+			if err := api.Do(
+				ctx,
+				http.MethodPatch,
+				path+"/"+id,
+				payload,
+				nil,
+			); err != nil {
+				return "", err
 			}
+
+			return id, nil
 		}
 		var created struct {
 			ID int64 `json:"id"`
 		}
-		err := api.Do(ctx, http.MethodPost, path, payload, &created)
-		return strconv.FormatInt(created.ID, 10), err
+		if err := api.Do(
+			ctx,
+			http.MethodPost,
+			path,
+			payload,
+			&created,
+		); err != nil {
+			return "", err
+		}
+
+		if created.ID <= 0 {
+			return "", errors.New("created webhook has no valid ID")
+		}
+
+		return strconv.FormatInt(created.ID, 10), nil
+
 	case *forgev1.ForgejoPushMirror:
 		// Creates the mirror, or rotates an existing mirror's credential only
 		// behind a guard proving the recreate's `git push --mirror` cannot
@@ -567,7 +589,19 @@ func (r *managedReconciler) deleteRemote(ctx context.Context, api *forgeapi.Clie
 	case *forgev1.ForgejoDeployKey:
 		path = repoPath(v.Spec.Owner, v.Spec.Repository) + "/keys/" + id
 	case *forgev1.ForgejoWebhook:
-		path = hookBase(v.Spec.Owner, v.Spec.Repository) + "/" + id
+		base := hookBase(v.Spec.Owner, v.Spec.Repository)
+
+		match, err := findWebhook(ctx, api, base, v.Spec.URL, id)
+		if isNotFound(err) || (err == nil && match == "") {
+			return nil
+		}
+
+		if err != nil {
+			return err
+		}
+
+		path = base + "/" + match
+
 	case *forgev1.ForgejoBranchProtection:
 		path = repoPath(v.Spec.Owner, v.Spec.Repository) + "/branch_protections/" + esc(v.Spec.Branch)
 	case *forgev1.ForgejoTagProtection:

@@ -33,12 +33,15 @@ func findWebhook(
 		first []remoteWebhook
 	)
 
-	const maxPages = 100
+	const (
+		maxPages = 100
+		pageSize = 50
+	)
 
 	for page := 1; page <= maxPages; page++ {
 		var hooks []remoteWebhook
 
-		path := fmt.Sprintf("%s?limit=50&page=%d", base, page)
+		path := fmt.Sprintf("%s?limit=%d&page=%d", base, pageSize, page)
 		if err := api.Do(ctx, http.MethodGet, path, nil, &hooks); err != nil {
 			if page > 1 && isNotFound(err) {
 				return "", errors.New("incomplete webhook listing")
@@ -49,6 +52,10 @@ func findWebhook(
 
 		// Some endpoints ignore page and return the whole collection.
 		isRepeated := page == 2 && reflect.DeepEqual(hooks, first)
+		if isRepeated && len(hooks) >= pageSize {
+			return "", errors.New("webhook listing repeated a full page")
+		}
+
 		if len(hooks) == 0 || isRepeated {
 			return match, nil
 		}

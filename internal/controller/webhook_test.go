@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strconv"
 	"testing"
 
 	forgev1 "github.com/jakeschurch/forgejo-operator/api/v1alpha1"
@@ -311,5 +312,42 @@ func TestWebhookAbsentOnCreateAndFinalize(t *testing.T) {
 	err := r.Get(ctx, lifecycleRequest.NamespacedName, hook)
 	if !apierrors.IsNotFound(err) || creates != 1 {
 		t.Fatalf("get=%v creates=%d", err, creates)
+	}
+}
+
+func TestWebhookRepeatedFullPageStopsAdoption(t *testing.T) {
+	reads := 0
+	transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if req.Method != http.MethodGet {
+			t.Fatalf("unexpected %s with incomplete listing", req.Method)
+		}
+
+		reads++
+
+		limit, err := strconv.Atoi(req.URL.Query().Get("limit"))
+		if err != nil || limit < 1 {
+			t.Fatalf("invalid page limit %d: %v", limit, err)
+		}
+
+		hooks := make([]remoteWebhook, limit)
+		for i := range hooks {
+			hooks[i].ID = int64(i + 1)
+		}
+
+		hooks[0].Config = map[string]string{"url": "https://events.invalid"}
+
+		data, err := json.Marshal(hooks)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		return response(http.StatusOK, string(data)), nil
+	})
+	r, hook := webhookFixture(transport, "")
+	reconcileHook(t, r, hook)
+
+	ready := conditionOf(hook.Status.Conditions)
+	if reads != 2 || ready.Status != metav1.ConditionFalse {
+		t.Fatalf("reads=%d ready=%+v", reads, ready)
 	}
 }

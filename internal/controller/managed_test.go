@@ -2300,18 +2300,17 @@ func TestBranchProtectionFileExceptionsAndMergeAllowlist(t *testing.T) {
 	}
 }
 
-// homelab v1: only the allowlisted bots and write deploy keys push directly;
-// everyone else, alert agents included, lands through a pull request.
+// The allowlisted bot and write deploy keys can push directly.
 func TestBranchProtectionSendsPushAllowlist(t *testing.T) {
 	sent := branchProtectionPayload(t, forgev1.BranchProtectionSpec{
 		Owner: "jake", Repository: "homelab", Branch: "v1", EnablePush: true,
-		PushAllowlistUsers: []string{"argocd-tag-updater"}, PushAllowlistDeployKeys: true,
+		PushAllowlistUsers: []string{"release-bot"}, PushAllowlistDeployKeys: true,
 	})
 	if sent["enable_push"] != true || sent["enable_push_whitelist"] != true || sent["push_whitelist_deploy_keys"] != true {
 		t.Fatalf("push whitelist not enabled: %#v", sent)
 	}
 	users, _ := sent["push_whitelist_usernames"].([]any)
-	if len(users) != 1 || users[0] != "argocd-tag-updater" {
+	if len(users) != 1 || users[0] != "release-bot" {
 		t.Fatalf("push_whitelist_usernames=%#v", sent["push_whitelist_usernames"])
 	}
 }
@@ -2366,6 +2365,7 @@ func TestBranchProtectionEmptyPushAllowlistSurvivesUpdate_K31(t *testing.T) {
 			},
 			Owner: "jake", Repository: "margo", Branch: "main",
 			EnablePush: true, PushAllowlistUsers: []string{},
+			UnprotectedFilePatterns: ptr(""), MergeAllowlistUsers: []string{},
 		},
 	}
 	kube := lifecycleKube(append(
@@ -2404,7 +2404,8 @@ func TestBranchProtectionEmptyPushAllowlistSurvivesUpdate_K31(t *testing.T) {
 	}
 
 	stored := storedObject(t, kube, object).(*forgev1.ForgejoBranchProtection)
-	if stored.Spec.PushAllowlistUsers == nil {
-		t.Fatal("explicit [] was dropped on the finalizer Update")
+	if stored.Spec.PushAllowlistUsers == nil || stored.Spec.MergeAllowlistUsers == nil ||
+		stored.Spec.UnprotectedFilePatterns == nil || *stored.Spec.UnprotectedFilePatterns != "" {
+		t.Fatal("explicit branch protection clears were dropped on the finalizer Update")
 	}
 }

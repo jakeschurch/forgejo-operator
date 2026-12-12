@@ -464,6 +464,12 @@ func (r *managedReconciler) reconcile(ctx context.Context, api *forgeapi.Client,
 		path := repoPath(v.Spec.Owner, v.Spec.Repository) + "/branch_protections/" + esc(v.Spec.Branch)
 		payload := map[string]any{"branch_name": v.Spec.Branch, "required_approvals": v.Spec.RequiredApprovals, "status_check_contexts": append([]string{}, v.Spec.RequiredStatusContexts...), "enable_status_check": len(v.Spec.RequiredStatusContexts) > 0, "enable_push": v.Spec.EnablePush, "enable_merge_whitelist": v.Spec.EnableMerge}
 		addPushAllowlist(payload, &v.Spec)
+		if v.Spec.UnprotectedFilePatterns != nil {
+			payload["unprotected_file_patterns"] = *v.Spec.UnprotectedFilePatterns
+		}
+		if v.Spec.MergeAllowlistUsers != nil {
+			payload["merge_whitelist_usernames"] = v.Spec.MergeAllowlistUsers
+		}
 
 		var remote map[string]any
 		err := api.Do(ctx, http.MethodGet, path, nil, &remote)

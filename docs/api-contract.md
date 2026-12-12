@@ -467,6 +467,17 @@ an explicit `pushAllowlistUsers: []` is sent as `enable_push_whitelist: false`
 with no users and switches a previously declared (or hand-set) allowlist off.
 Removing the field instead of setting `[]` leaves the last allowlist in force.
 
+`unprotectedFilePatterns` accepts semicolon-separated Forgejo globs. Every
+repository writer, including a write deploy key, can push matching files even
+when `enablePush` is false. Use exact paths and review all writers before
+granting exceptions. Omit the field to preserve existing exceptions or set
+it to `""` to clear them.
+
+`enableMerge` controls Forgejo's merge allowlist. Set `mergeAllowlistUsers`
+to manage its user entries. Omission preserves those entries and `[]` clears
+them. Check existing team grants separately because this field only manages
+users.
+
 ## Push mirrors
 
 Forgejo has no API to edit a push mirror (only create, read, delete and sync), so

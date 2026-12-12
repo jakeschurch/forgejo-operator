@@ -347,6 +347,15 @@ type BranchProtectionSpec struct {
 	// PushAllowlistDeployKeys, with an allowlist, also lets the repository's
 	// write deploy keys push. Forgejo has no per-key list: it is all or none.
 	PushAllowlistDeployKeys bool `json:"pushAllowlistDeployKeys,omitempty"`
+	// UnprotectedFilePatterns lists semicolon-separated Forgejo globs.
+	// Any writer, including a write deploy key, can push matching files
+	// even with enablePush disabled. Omit to preserve, set "" to clear.
+	// +optional
+	UnprotectedFilePatterns *string `json:"unprotectedFilePatterns,omitempty"`
+	// MergeAllowlistUsers names users allowed to merge when enableMerge
+	// enables Forgejo's merge whitelist. Omit to preserve, set [] to clear.
+	// +optional
+	MergeAllowlistUsers []string `json:"mergeAllowlistUsers"`
 }
 
 // +kubebuilder:validation:XValidation:rule="self.providerRef == oldSelf.providerRef && self.owner == oldSelf.owner && self.repository == oldSelf.repository && self.pattern == oldSelf.pattern",message="remote identity fields are immutable"

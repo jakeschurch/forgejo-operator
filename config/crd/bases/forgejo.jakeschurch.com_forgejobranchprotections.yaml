@@ -49,6 +49,13 @@ spec:
                 type: boolean
               enablePush:
                 type: boolean
+              mergeAllowlistUsers:
+                description: |-
+                  MergeAllowlistUsers names users allowed to merge when enableMerge
+                  enables Forgejo's merge whitelist. Omit to preserve, set [] to clear.
+                items:
+                  type: string
+                type: array
               owner:
                 type: string
               providerNamespace:
@@ -84,6 +91,12 @@ spec:
                 items:
                   type: string
                 type: array
+              unprotectedFilePatterns:
+                description: |-
+                  UnprotectedFilePatterns lists semicolon-separated Forgejo globs.
+                  Any writer, including a write deploy key, can push matching files
+                  even with enablePush disabled. Omit to preserve, set "" to clear.
+                type: string
             required:
             - branch
             - owner

@@ -53,7 +53,7 @@ func lifecycleKube(objects ...client.Object) client.Client {
 	_ = forgev1.AddToScheme(scheme)
 
 	return fake.NewClientBuilder().WithScheme(scheme).
-		WithStatusSubresource(&forgev1.ForgejoOrganization{}, &forgev1.ForgejoRepository{}, &forgev1.ForgejoTeam{}, &forgev1.ForgejoCollaborator{}, &forgev1.ForgejoSSHKey{}).
+		WithStatusSubresource(&forgev1.ForgejoWebhook{}, &forgev1.ForgejoOrganization{}, &forgev1.ForgejoRepository{}, &forgev1.ForgejoTeam{}, &forgev1.ForgejoCollaborator{}, &forgev1.ForgejoSSHKey{}).
 		WithObjects(objects...).Build()
 }
 

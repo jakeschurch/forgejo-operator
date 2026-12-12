@@ -19,6 +19,21 @@ are found by destination URL), releases its finalizer without a provider. A
 its finalizer, reports `Ready=False, reason=ProviderUnavailable` and retries with
 backoff; set `deletionPolicy: Orphan` to release it without deleting remotely.
 
+A `ForgejoWebhook` adopts a single exact URL match in the declared repository
+or organization after a successful PATCH. Once the CR records an ID, the ID
+and URL must agree before updates or deletion. Duplicate matches, a reused ID
+pointing elsewhere or a replacement hook at the same URL stop reconciliation.
+Resolve the conflict in Forgejo or orphan the CR and review the intended hook
+before declaring it again. When both the ID and URL are absent, a live CR
+creates a hook and a terminating CR treats cleanup as complete.
+
+To retire a webhook, set `active: false` and `deletionPolicy: Delete` on its
+existing CR. Before pruning, check Ready for that generation, the remote-delete
+finalizer and the inactive hook at the expected ID and URL. To reverse course
+before pruning, restore `active: true` and `deletionPolicy: Orphan`. An existing
+finalizer then releases on deletion without removing the hook. After pruning,
+reapplying the CR can create a new hook with a new ID.
+
 Two CRs of one kind that declare the same remote object do not both manage it,
 in any namespace. The remote object is identified by the provider's `spec.url`
 (scheme and host lowercased, trailing slash dropped) plus the natural key, so
@@ -466,6 +481,17 @@ Otherwise `pushAllowlistUsers` and `pushAllowlistDeployKeys` are authoritative:
 an explicit `pushAllowlistUsers: []` is sent as `enable_push_whitelist: false`
 with no users and switches a previously declared (or hand-set) allowlist off.
 Removing the field instead of setting `[]` leaves the last allowlist in force.
+
+`unprotectedFilePatterns` accepts semicolon-separated Forgejo globs. Every
+repository writer, including a write deploy key, can push matching files even
+when `enablePush` is false. Use exact paths and review all writers before
+granting exceptions. Omit the field to preserve existing exceptions or set
+it to `""` to clear them.
+
+`enableMerge` controls Forgejo's merge allowlist. Set `mergeAllowlistUsers`
+to manage its user entries. Omission preserves those entries and `[]` clears
+them. Check existing team grants separately because this field only manages
+users.
 
 ## Push mirrors
 

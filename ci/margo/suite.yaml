@@ -1,6 +1,5 @@
 # Path selection uses OR; every filtered check includes its own CI definitions.
-# # go:test stays unconditional as the repository regression backstop: Go discovers
-# packages across the repository. Unknown paths must not produce an empty green plan.
+# The merge queue runs go:test on every candidate, including docs-only changes.
 # Native checks qualified before queue activation; every selected check blocks landing.
 #
 # Homelab renders this file (vmetal/ci/margo-checks/sourced/forgejo-operator).
@@ -26,6 +25,7 @@ spec:
     # ingests its go.json and fails on its exit-code, so vet needs no separate
     # check and an unchanged Go source tree is a cache hit.
     - name: go:test
+      queueOnly: true
       template: nix-go-test
       kind: test
       params:
@@ -103,6 +103,7 @@ spec:
       params:
         chart: charts/forgejo-operator
     - name: nix:build
+      queueOnly: true
       paths:
         - "**/*.go"
         - Makefile

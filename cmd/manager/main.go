@@ -115,12 +115,18 @@ func run(cfg managerConfig, podNamespace string) error {
 		return fmt.Errorf("load kubeconfig: %w", err)
 	}
 
+	watches := os.Getenv("GPG_SECRET_WATCHES")
+	var managerClient client.Options
+	if watches != "" {
+		// A cached Get would implicitly start an unrestricted Secret informer.
+		managerClient.Cache = &client.CacheOptions{DisableFor: []client.Object{&corev1.Secret{}}}
+	}
+
 	manager, err := ctrl.NewManager(
 		restConfig,
 		leaderElectionOptions(ctrl.Options{
-			Scheme: scheme,
-			// A cached Get would implicitly start an unrestricted Secret informer.
-			Client:                 client.Options{Cache: &client.CacheOptions{DisableFor: []client.Object{&corev1.Secret{}}}},
+			Scheme:                 scheme,
+			Client:                 managerClient,
 			Metrics:                metrics,
 			HealthProbeBindAddress: cfg.probeAddress,
 			LeaderElection:         cfg.shouldLeaderElect,
@@ -146,7 +152,7 @@ func run(cfg managerConfig, podNamespace string) error {
 	if podNamespace != "" {
 		setups = append(
 			setups,
-			(&controller.GPGKeyReconciler{Reconciler: base, StateNamespace: podNamespace, SecretWatches: os.Getenv("GPG_SECRET_WATCHES")}).SetupWithManager,
+			(&controller.GPGKeyReconciler{Reconciler: base, StateNamespace: podNamespace, SecretWatches: watches}).SetupWithManager,
 		)
 	}
 	setups = append(setups, controller.ManagedSetups(base)...)

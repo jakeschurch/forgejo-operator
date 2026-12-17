@@ -17,7 +17,7 @@ rules:
 - apiGroups: ['']
   resources: [secrets]
   resourceNames: [ash-authentication-kubernetes-margo-readonly, ash-vault-margo-readonly, ash-vault-rustler-margo-readonly,
-    backstage-margo-readonly, backstage-service-request-deploy-key, fleet-tuner-margo-readonly, fleet-tuner-tag-deploy-key,
+    backstage-margo-readonly, fleet-tuner-margo-readonly, fleet-tuner-tag-deploy-key,
     forgejo-operator-admin, forgejo-operator-margo-readonly, forgejo-operator-tag-deploy-key, forgejo-webhook-secret,
     foundry-tag-deploy-key, foundrybox-margo-readonly, harbor-operator-margo-readonly, harbor-operator-tag-deploy-key,
     homelab-margo-readonly, margo-ci-tools-fleet-webhook, margo-margo-readonly, nix-ci-fleet-readonly, nix-grpc-store-margo-readonly,
@@ -31,7 +31,7 @@ rules:
 - apiGroups: ['']
   resources: [secrets]
   resourceNames: [argo-workflows-password, ci-resource-drift-password, forgejo-ci-resource-drift, forgejo-flake-reader,
-    forgejo-margo-mirror, forgejo-margo-queue-writer, margo-checks-rerender-forgejo-password, margo-checks-rerender-forgejo-token,
+    forgejo-margo-mirror, forgejo-margo-queue-writer, margo-checks-rerender-forgejo-password,
     margo-ci-forgejo, margo-ci-status-password, margo-mirror-reader-password, margo-pr-format-foundry-password,
     margo-pr-format-foundry-reader, margo-pr-format-foundry-signing-key, margo-pr-format-foundry-token, margo-pr-format-foundry-verifier,
     margo-queue-writer-password, renovate-signing-key]

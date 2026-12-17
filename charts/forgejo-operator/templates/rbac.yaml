@@ -5,6 +5,9 @@ metadata:
 rules:
   - apiGroups: ["forgejo.jakeschurch.com"]
     resources: ["forgejoproviders", "forgejoorganizations", "forgejorepositories", "forgejoaccesstokens", "forgejobranchprotections", "forgejocollaborators", "forgejodeploykeys", "forgejogpgkeys", "forgejolabels", "forgejomemberships", "forgejopushmirrors", "forgejorobotaccounts", "forgejosshkeys", "forgejotagprotections", "forgejoteams", "forgejowebhooks"]
+    {{- if .Values.homelabPermissions }}
+    verbs: ["get", "list", "watch"]
+    {{- else }}
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
   - apiGroups: ["forgejo.jakeschurch.com"]
     resources: ["*/status", "*/finalizers"]
@@ -12,6 +15,7 @@ rules:
   - apiGroups: [""]
     resources: ["secrets"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+    {{- end }}
   - apiGroups: [""]
     resources: ["events"]
     verbs: ["create", "patch"]
@@ -83,3 +87,11 @@ subjects:
   - kind: ServiceAccount
     name: {{ include "forgejo-operator.name" . }}
     namespace: {{ .Release.Namespace }}
+
+{{- if .Values.homelabPermissions }}
+{{- if ne .Release.Namespace "forgejo" }}
+{{- fail "homelabPermissions requires the forgejo namespace" }}
+{{- end }}
+---
+{{ .Files.Get "permissions/homelab.yaml" }}
+{{- end }}

@@ -1,0 +1,204 @@
+# Scoped Secret and Forgejo reconciliation grants. Argo CD owns its notifications grant separately.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: forgejo-operator-credentials, namespace: argo}
+rules:
+- apiGroups: [forgejo.jakeschurch.com]
+  resources: [forgejoaccesstokens, forgejobranchprotections, forgejocollaborators, forgejodeploykeys, forgejogpgkeys,
+    forgejoproviders, forgejorobotaccounts, forgejowebhooks]
+  verbs: [update, patch]
+- apiGroups: [forgejo.jakeschurch.com]
+  resources: [forgejoaccesstokens/status, forgejoaccesstokens/finalizers, forgejobranchprotections/status,
+    forgejobranchprotections/finalizers, forgejocollaborators/status, forgejocollaborators/finalizers, forgejodeploykeys/status,
+    forgejodeploykeys/finalizers, forgejogpgkeys/status, forgejogpgkeys/finalizers, forgejoproviders/status,
+    forgejoproviders/finalizers, forgejorobotaccounts/status, forgejorobotaccounts/finalizers, forgejowebhooks/status,
+    forgejowebhooks/finalizers]
+  verbs: [get, update, patch]
+- apiGroups: ['']
+  resources: [secrets]
+  resourceNames: [ash-authentication-kubernetes-margo-readonly, ash-vault-margo-readonly, ash-vault-rustler-margo-readonly,
+    backstage-margo-readonly, backstage-service-request-deploy-key, fleet-tuner-margo-readonly, fleet-tuner-tag-deploy-key,
+    forgejo-operator-admin, forgejo-operator-margo-readonly, forgejo-operator-tag-deploy-key, forgejo-webhook-secret,
+    foundry-tag-deploy-key, foundrybox-margo-readonly, harbor-operator-margo-readonly, harbor-operator-tag-deploy-key,
+    homelab-margo-readonly, margo-ci-tools-fleet-webhook, margo-margo-readonly, nix-ci-fleet-readonly, nix-grpc-store-margo-readonly,
+    nix-grpc-store-tag-deploy-key, statuspage-margo-readonly, statuspage-tag-deploy-key, substrate-integration-margo-readonly,
+    timelapse-margo-readonly]
+  verbs: [get]
+- apiGroups: ['']
+  resources: [secrets]
+  resourceNames: [margo-pr-format-foundry-signing-key, renovate-signing-key]
+  verbs: [list, watch]
+- apiGroups: ['']
+  resources: [secrets]
+  resourceNames: [argo-workflows-password, ci-resource-drift-password, forgejo-ci-resource-drift, forgejo-flake-reader,
+    forgejo-margo-mirror, forgejo-margo-queue-writer, margo-checks-rerender-forgejo-password, margo-checks-rerender-forgejo-token,
+    margo-ci-forgejo, margo-ci-status-password, margo-mirror-reader-password, margo-pr-format-foundry-password,
+    margo-pr-format-foundry-reader, margo-pr-format-foundry-signing-key, margo-pr-format-foundry-token, margo-pr-format-foundry-verifier,
+    margo-queue-writer-password, renovate-signing-key]
+  verbs: [get, update, delete]
+- apiGroups: ['']
+  resources: [secrets]
+  verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: forgejo-operator-credentials, namespace: argo}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: forgejo-operator-credentials}
+subjects:
+- {kind: ServiceAccount, name: forgejo-operator, namespace: forgejo}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: forgejo-operator-credentials, namespace: backstage}
+rules:
+- apiGroups: [forgejo.jakeschurch.com]
+  resources: [forgejoaccesstokens, forgejorobotaccounts]
+  verbs: [update, patch]
+- apiGroups: [forgejo.jakeschurch.com]
+  resources: [forgejoaccesstokens/status, forgejoaccesstokens/finalizers, forgejorobotaccounts/status, forgejorobotaccounts/finalizers]
+  verbs: [get, update, patch]
+- apiGroups: ['']
+  resources: [secrets]
+  resourceNames: [backstage-scaffolder-password, backstage-scaffolder-token]
+  verbs: [get, update, delete]
+- apiGroups: ['']
+  resources: [secrets]
+  verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: forgejo-operator-credentials, namespace: backstage}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: forgejo-operator-credentials}
+subjects:
+- {kind: ServiceAccount, name: forgejo-operator, namespace: forgejo}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: forgejo-operator-credentials, namespace: fleet-tuner}
+rules:
+- apiGroups: [forgejo.jakeschurch.com]
+  resources: [forgejoaccesstokens, forgejorobotaccounts]
+  verbs: [update, patch]
+- apiGroups: [forgejo.jakeschurch.com]
+  resources: [forgejoaccesstokens/status, forgejoaccesstokens/finalizers, forgejorobotaccounts/status, forgejorobotaccounts/finalizers]
+  verbs: [get, update, patch]
+- apiGroups: ['']
+  resources: [secrets]
+  resourceNames: [fleet-tuner-forgejo-password, fleet-tuner-writeback]
+  verbs: [get, update, delete]
+- apiGroups: ['']
+  resources: [secrets]
+  verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: forgejo-operator-credentials, namespace: fleet-tuner}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: forgejo-operator-credentials}
+subjects:
+- {kind: ServiceAccount, name: forgejo-operator, namespace: forgejo}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: forgejo-operator-credentials, namespace: forgejo}
+rules:
+- apiGroups: [forgejo.jakeschurch.com]
+  resources: [forgejoaccesstokens, forgejobranchprotections, forgejocollaborators, forgejodeploykeys, forgejolabels,
+    forgejoproviders, forgejopushmirrors, forgejorepositories, forgejorobotaccounts, forgejosshkeys]
+  verbs: [update, patch]
+- apiGroups: [forgejo.jakeschurch.com]
+  resources: [forgejoaccesstokens/status, forgejoaccesstokens/finalizers, forgejobranchprotections/status,
+    forgejobranchprotections/finalizers, forgejocollaborators/status, forgejocollaborators/finalizers, forgejodeploykeys/status,
+    forgejodeploykeys/finalizers, forgejolabels/status, forgejolabels/finalizers, forgejoproviders/status,
+    forgejoproviders/finalizers, forgejopushmirrors/status, forgejopushmirrors/finalizers, forgejorepositories/status,
+    forgejorepositories/finalizers, forgejorobotaccounts/status, forgejorobotaccounts/finalizers, forgejosshkeys/status,
+    forgejosshkeys/finalizers]
+  verbs: [get, update, patch]
+- apiGroups: ['']
+  resources: [secrets]
+  resourceNames: [argocd-deploy-key-2026-11-public, forgejo-operator-admin, forgejo-token-minter, github-mirror-token,
+    margo-tag-key-public]
+  verbs: [get]
+- apiGroups: ['']
+  resources: [secrets]
+  resourceNames: [forgejo-operator-admin]
+  verbs: [list, watch]
+- apiGroups: ['']
+  resources: [secrets]
+  resourceNames: [alert-triage-password, alert-triage-token, genrulify-lock-bot-forgejo-password, jake-agent-token,
+    jake-workstation-token, lauren-desktop-preferences-token, lauren-forgejo-password, margo-fleet-writer-password,
+    margo-fleet-writer-token, nix-csi-go-lock-bot-token, renovate-forgejo-password, renovate-forgejo-token]
+  verbs: [get, update, delete]
+- apiGroups: ['']
+  resources: [secrets]
+  verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: forgejo-operator-credentials, namespace: forgejo}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: forgejo-operator-credentials}
+subjects:
+- {kind: ServiceAccount, name: forgejo-operator, namespace: forgejo}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: forgejo-operator-credentials, namespace: margo-ci-foundrybox}
+rules:
+- apiGroups: [forgejo.jakeschurch.com]
+  resources: [forgejoaccesstokens, forgejocollaborators, forgejodeploykeys, forgejorobotaccounts, forgejowebhooks]
+  verbs: [update, patch]
+- apiGroups: [forgejo.jakeschurch.com]
+  resources: [forgejoaccesstokens/status, forgejoaccesstokens/finalizers, forgejocollaborators/status, forgejocollaborators/finalizers,
+    forgejodeploykeys/status, forgejodeploykeys/finalizers, forgejorobotaccounts/status, forgejorobotaccounts/finalizers,
+    forgejowebhooks/status, forgejowebhooks/finalizers]
+  verbs: [get, update, patch]
+- apiGroups: ['']
+  resources: [secrets]
+  resourceNames: [foundrybox-margo-readonly]
+  verbs: [get]
+- apiGroups: ['']
+  resources: [secrets]
+  resourceNames: [forgejo-margo-queue-writer, margo-ci-forgejo, margo-ci-foundrybox-queue-password, margo-ci-foundrybox-status-password,
+    margo-pr-format-foundry-reader, margo-pr-format-foundry-verifier, margo-queue-commands]
+  verbs: [get, update, delete]
+- apiGroups: ['']
+  resources: [secrets]
+  verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: forgejo-operator-credentials, namespace: margo-ci-foundrybox}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: forgejo-operator-credentials}
+subjects:
+- {kind: ServiceAccount, name: forgejo-operator, namespace: forgejo}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: forgejo-operator-credentials, namespace: margo-ci-margo}
+rules:
+- apiGroups: [forgejo.jakeschurch.com]
+  resources: [forgejoaccesstokens, forgejocollaborators, forgejodeploykeys, forgejorobotaccounts, forgejowebhooks]
+  verbs: [update, patch]
+- apiGroups: [forgejo.jakeschurch.com]
+  resources: [forgejoaccesstokens/status, forgejoaccesstokens/finalizers, forgejocollaborators/status, forgejocollaborators/finalizers,
+    forgejodeploykeys/status, forgejodeploykeys/finalizers, forgejorobotaccounts/status, forgejorobotaccounts/finalizers,
+    forgejowebhooks/status, forgejowebhooks/finalizers]
+  verbs: [get, update, patch]
+- apiGroups: ['']
+  resources: [secrets]
+  resourceNames: [margo-margo-readonly]
+  verbs: [get]
+- apiGroups: ['']
+  resources: [secrets]
+  resourceNames: [forgejo-margo-queue-writer, margo-ci-forgejo, margo-ci-margo-queue-password, margo-ci-margo-status-password,
+    margo-queue-commands]
+  verbs: [get, update, delete]
+- apiGroups: ['']
+  resources: [secrets]
+  verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: forgejo-operator-credentials, namespace: margo-ci-margo}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: forgejo-operator-credentials}
+subjects:
+- {kind: ServiceAccount, name: forgejo-operator, namespace: forgejo}

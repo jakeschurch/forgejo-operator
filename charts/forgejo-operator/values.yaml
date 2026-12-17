@@ -41,3 +41,7 @@ networkPolicy:
 metrics:
   secure: true
   port: 8443
+
+# Enable the installation-specific Roles in permissions/homelab.yaml.
+# The platform must supply the Argo CD notification grants independently.
+homelabPermissions: false

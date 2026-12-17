@@ -17,6 +17,7 @@ import (
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/config"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
@@ -117,7 +118,9 @@ func run(cfg managerConfig, podNamespace string) error {
 	manager, err := ctrl.NewManager(
 		restConfig,
 		leaderElectionOptions(ctrl.Options{
-			Scheme:                 scheme,
+			Scheme: scheme,
+			// A cached Get would implicitly start an unrestricted Secret informer.
+			Client:                 client.Options{Cache: &client.CacheOptions{DisableFor: []client.Object{&corev1.Secret{}}}},
 			Metrics:                metrics,
 			HealthProbeBindAddress: cfg.probeAddress,
 			LeaderElection:         cfg.shouldLeaderElect,
@@ -143,7 +146,7 @@ func run(cfg managerConfig, podNamespace string) error {
 	if podNamespace != "" {
 		setups = append(
 			setups,
-			(&controller.GPGKeyReconciler{Reconciler: base, StateNamespace: podNamespace}).SetupWithManager,
+			(&controller.GPGKeyReconciler{Reconciler: base, StateNamespace: podNamespace, SecretWatches: os.Getenv("GPG_SECRET_WATCHES")}).SetupWithManager,
 		)
 	}
 	setups = append(setups, controller.ManagedSetups(base)...)

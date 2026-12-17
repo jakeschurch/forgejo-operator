@@ -16,7 +16,7 @@ rules:
   verbs: [get, update, patch]
 - apiGroups: ['']
   resources: [secrets]
-  resourceNames: [ash-authentication-kubernetes-margo-readonly, ash-vault-hex-tagger-key, ash-vault-margo-readonly, ash-vault-rustler-margo-readonly,
+  resourceNames: [ash-authentication-kubernetes-hex-tagger-key, ash-authentication-kubernetes-margo-readonly, ash-vault-hex-tagger-key, ash-vault-margo-readonly, ash-vault-rustler-margo-readonly,
     backstage-margo-readonly, fleet-tuner-margo-readonly, fleet-tuner-tag-deploy-key,
     forgejo-operator-admin, forgejo-operator-margo-readonly, forgejo-operator-tag-deploy-key, forgejo-webhook-secret,
     foundry-tag-deploy-key, foundrybox-margo-readonly, harbor-operator-margo-readonly, harbor-operator-tag-deploy-key,

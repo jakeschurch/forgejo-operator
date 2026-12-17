@@ -11,6 +11,32 @@ CHART = Path(__file__).resolve().parent
 
 
 class RolloutContractTest(unittest.TestCase):
+    def test_homelab_permissions(self):
+        output = subprocess.check_output([
+            "helm", "template", "forgejo-operator", str(CHART), "--namespace", "forgejo",
+            "--set", "homelabPermissions=true",
+        ], text=True)
+        docs = [d for d in yaml.safe_load_all(output) if d]
+        for obj in docs:
+            self.assertNotEqual(obj["metadata"].get("namespace"), "argocd")
+            if obj["kind"] == "ClusterRole":
+                for rule in obj["rules"]:
+                    self.assertNotIn("secrets", rule["resources"])
+                    self.assertNotIn("*/status", rule["resources"])
+        watches = set()
+        for role in (obj for obj in docs if obj["kind"] == "Role"):
+            for rule in role["rules"]:
+                if rule["resources"] != ["secrets"] or rule["verbs"] == ["create"]:
+                    continue
+                self.assertTrue(rule["resourceNames"])
+                if "watch" in rule["verbs"]:
+                    watches.update(role["metadata"]["namespace"] + "/" + name for name in rule["resourceNames"])
+        deployment, = [d for d in docs if d["kind"] == "Deployment"]
+        manager, = deployment["spec"]["template"]["spec"]["containers"]
+        value, = [v["value"] for v in manager["env"] if v["name"] == "GPG_SECRET_WATCHES"]
+        self.assertEqual(set(value.split(",")), watches)
+        self.assertEqual(len(watches), 3)
+
     def test_rendered_rollout_contract(self):
         for replicas in (1, 2, 3):
             with self.subTest(replicas=replicas):

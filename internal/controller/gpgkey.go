@@ -23,6 +23,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
+	"sigs.k8s.io/controller-runtime/pkg/source"
 )
 
 const gpgStateAnnotation = "forgejo.jakeschurch.com/gpg-state"
@@ -36,6 +37,7 @@ type GPGKeyReconciler struct {
 	Now func() time.Time
 	// StateNamespace identifies the deployment, not a binding on cluster-scoped state.
 	StateNamespace string
+	SecretWatches  string
 	StateReader    client.Reader
 	Recorder       record.EventRecorder
 }
@@ -95,10 +97,21 @@ func (r *GPGKeyReconciler) SetupWithManager(m ctrl.Manager) error {
 			return err
 		}
 	}
-	return ctrl.NewControllerManagedBy(m).
+	b := ctrl.NewControllerManagedBy(m).
 		For(&forgev1.ForgejoGPGKey{}, builder.WithPredicates(primaryResourceChanges())).
-		Watches(&corev1.Secret{}, handler.EnqueueRequestsFromMapFunc(r.secretRequests)).
-		Watches(&forgev1.ForgejoProvider{}, handler.EnqueueRequestsFromMapFunc(r.providerRequests)).Complete(r)
+		Watches(&forgev1.ForgejoProvider{}, handler.EnqueueRequestsFromMapFunc(r.providerRequests))
+	events := handler.EnqueueRequestsFromMapFunc(r.secretRequests)
+	if r.SecretWatches == "" {
+		return b.Watches(&corev1.Secret{}, events).Complete(r)
+	}
+	for ref := range strings.SplitSeq(r.SecretWatches, ",") {
+		scoped, err := newSecretWatch(m, ref)
+		if err != nil {
+			return fmt.Errorf("watch GPG Secret %q: %w", ref, err)
+		}
+		b.WatchesRawSource(source.Kind[client.Object](scoped, &corev1.Secret{}, events))
+	}
+	return b.Complete(r)
 }
 
 func (r *GPGKeyReconciler) secretRequests(ctx context.Context, object client.Object) []ctrl.Request {

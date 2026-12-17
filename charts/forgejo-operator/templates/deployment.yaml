@@ -30,6 +30,10 @@ spec:
             - --leader-elect
             - --metrics-secure={{ .Values.metrics.secure }}
           env:
+            {{- if .Values.homelabPermissions }}
+            - name: GPG_SECRET_WATCHES
+              value: "argo/margo-pr-format-foundry-signing-key,argo/renovate-signing-key,forgejo/forgejo-operator-admin"
+            {{- end }}
             - name: POD_NAMESPACE
               valueFrom:
                 fieldRef: {fieldPath: metadata.namespace}
